@@ -1,0 +1,16 @@
+{
+  "scope": "Outgoing commercial foundation branch, excluding unrelated pre-existing workspace edits",
+  "testFiles": 273,
+  "tests": 1627,
+  "passed": 1522,
+  "failed": 0,
+  "skipped": 105,
+  "durationSeconds": 240.82,
+  "workspaceTypecheck": "PASS",
+  "workspaceLint": "PASS (one existing react-refresh/only-export-components warning)",
+  "workspaceBuild": "PASS in isolated source copy",
+  "androidUnitTests": "PASS",
+  "webOnboarding": "PASS (seven stages, server profile, first objective form prefill; second browser session and mobile viewport)",
+  "postgresCommercialSuite": "SKIPPED \u2014 no disposable database configured",
+  "livePaddleSandbox": "NOT RUN \u2014 sandbox credentials and reviewed bindings unavailable"
+}
