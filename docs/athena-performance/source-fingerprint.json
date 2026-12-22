@@ -1,0 +1,32 @@
+{
+  "head": "ecdfb88d5b27651483b59e80b178019f88e9b271",
+  "trackedPathCount": 1709,
+  "trackedFilesPresent": 1706,
+  "trackedPathsMissing": 3,
+  "trackedWorkingTreeDigestSha256": "13208d9a54a5b9c2527ad9050c37286a2c5ae57ea7c5aaf963b83ed42264de2a",
+  "rootPathCounts": {
+    ".VSCodeCounter": 9,
+    ".dockerignore": 1,
+    ".editorconfig": 1,
+    ".github": 2,
+    ".gitignore": 1,
+    ".prettierignore": 1,
+    "AGENTS.md": 1,
+    "Dockerfile": 1,
+    "README.md": 1,
+    "apps": 1133,
+    "deploy": 91,
+    "docs": 319,
+    "eslint.config.js": 1,
+    "package.json": 1,
+    "packages": 110,
+    "personality": 31,
+    "pnpm-lock.yaml": 1,
+    "pnpm-workspace.yaml": 1,
+    "prettier.config.js": 1,
+    "tsconfig.base.json": 1,
+    "vitest.config.js": 1
+  },
+  "digestMethod": "Sorted tracked file paths with NUL then SHA-256 of current working file bytes and newline; missing files omitted; untracked benchmark script separately hashed. Structural inventory only.",
+  "benchmarkScriptSha256": "a28441b8d45d859addd28e7af4f1f60079b6dd578c353afef7cfcbead8acabe1"
+}

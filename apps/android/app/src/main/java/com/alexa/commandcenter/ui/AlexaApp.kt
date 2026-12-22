@@ -64,6 +64,10 @@ fun AlexaApp(
   onNotificationPreferences: (NotificationPreferences) -> Unit = {},
   onApprovalDecisionWithReason: (String, Boolean, String?) -> Unit = { _, _, _ -> },
   onCrossDeviceCommandApplied: (String, Boolean, String) -> Unit = { _, _, _ -> },
+  onOpenOnboarding: () -> Unit = {},
+  onCloseOnboarding: () -> Unit = {},
+  onSaveOnboarding: (OnboardingUpdate) -> Unit = {},
+  onOnboardingObjectiveConsumed: () -> Unit = {},
 ) {
   MaterialTheme(colorScheme = AlexaDarkColorScheme) {
     Surface(color = AlexaBackground, modifier = Modifier.fillMaxSize()) {
@@ -72,8 +76,11 @@ fun AlexaApp(
         AlexaScreenState.Login -> LoginScreen(state.error, onLogin)
         is AlexaScreenState.Registration -> RegistrationScreen(screen, state.error, onCreatePairing, onRegister, onRefreshApproval)
         AlexaScreenState.BiometricLocked -> CenterMessage("Unlock Athena with biometrics")
-        AlexaScreenState.Shell -> CommandCenterShell(
+        AlexaScreenState.Commercial -> if (state.onboarding != null) MobileOnboarding(state.onboarding, state.onboardingBusy, state.onboardingError, onCloseOnboarding, onSaveOnboarding, canPrepareObjective = false) else CommercialAccountScreen(state, onOpenOnboarding, onForgetDevice)
+        AlexaScreenState.Shell -> if (state.onboarding != null) MobileOnboarding(state.onboarding, state.onboardingBusy, state.onboardingError, onCloseOnboarding, onSaveOnboarding) else CommandCenterShell(
           state = state,
+          onOpenOnboarding = onOpenOnboarding,
+          onOnboardingObjectiveConsumed = onOnboardingObjectiveConsumed,
           engineeringActions = engineeringActions,
           documentActions = documentActions,
           businessActions = businessActions,

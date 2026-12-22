@@ -1,3 +1,5 @@
+import { CommercialAccessBoundary } from "./commercial/access-boundary.js";
+import { registerCommercialRoutes } from "./routes/commercial.js";
 import { McpLocalService } from "./mcp/service.js";
 import {
   registerSecureReaderRoutes,
@@ -518,6 +520,9 @@ export const LOG_REDACTION_PATHS = [
   "req.headers.authorization",
   "req.headers.cookie",
   "req.headers.x-csrf-token",
+  "req.headers.paddle-signature",
+  "*.PADDLE_SANDBOX_API_KEY",
+  "*.PADDLE_SANDBOX_WEBHOOK_SECRET",
   "res.headers.set-cookie",
   "password",
   "*.password",
@@ -650,6 +655,8 @@ export interface BuildApiOptions {
   workers?: WorkerService;
   infrastructureOptions?: InfrastructureServiceOptions;
   database?: PostgresDatabase;
+  commercialAdminOwnerId?: string;
+  paddleSandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string };
   serverExecutionSigner?: ServerExecutionSigner;
   readOnlyExecutionEnabled?: boolean;
   notificationStore?: NotificationStore;
@@ -809,6 +816,8 @@ export const buildApi = async ({
     vectorDimensions: 1536,
   },
   database,
+  commercialAdminOwnerId,
+  paddleSandbox,
   serverExecutionSigner,
   readOnlyExecutionEnabled = false,
   notificationStore,
@@ -917,6 +926,7 @@ export const buildApi = async ({
   aiRuntime.requirePaidInferenceAuthorization(async ({ ownerId, reservationId }) =>
     Boolean(await economicAuthority.verifyActiveReservation(ownerId, reservationId)),
   );
+  const commercialBoundary = database ? new CommercialAccessBoundary(database) : undefined;
   const canonicalRouter =
     aiRouter ?? new AIRouterService(aiRuntime, economicAuthority, cognitiveContext);
   const benchmarkAuthority =
@@ -929,6 +939,7 @@ export const buildApi = async ({
           ? new UnavailableAIBenchmarkStore()
           : new InMemoryAIBenchmarkStore(),
     );
+  if (commercialBoundary) canonicalRouter.setPrivateWorkspaceGuard(ownerId => commercialBoundary.assertLegacyOwner(ownerId));
   canonicalRouter.setEmergencyStopCheck(
     async () => (await governanceStore.getSecurityState()).emergencyStopActive,
   );
@@ -1027,6 +1038,7 @@ export const buildApi = async ({
     executionEnabled: () => false,
     privateNetworkRequired,
     securityState,
+    ...(commercialBoundary ? { assertSessionRoute: (ownerId: string, method: string, registeredRoute: string | undefined) => commercialBoundary.assertSessionRoute(ownerId, method, registeredRoute) } : {}),
   });
   const resolvedCompanyStore =
     companyStore ??
@@ -3230,6 +3242,7 @@ export const buildApi = async ({
       : {}),
     deploymentMode,
     identity,
+    ...(commercialBoundary ? { assertLegacyOwner: (ownerId: string) => commercialBoundary.assertLegacyOwner(ownerId) } : {}),
     security,
     companies,
     companyContext,
@@ -3607,6 +3620,7 @@ export const buildApi = async ({
   }
   registerDocumentRoutes(app, context, documentService);
   registerAuthRoutes(app, context);
+  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox);
   registerCompanyRoutes(app, context);
   registerCompanyDataRoutes(app, context);
   registerPortfolioRoutes(app, context);

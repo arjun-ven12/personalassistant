@@ -1,3 +1,4 @@
+import { CommercialAccountConfigurationSchema, BusinessEnquiryRequestSchema, BusinessEnquiryReceiptSchema, type CommercialAccountConfiguration, type BusinessEnquiryRequest, CommercialStatusSchema, SandboxCheckoutRequestSchema, SandboxCheckoutResponseSchema, ProductPlanConfigurationSchema, type ProductPlanConfiguration, OnboardingProfileSchema, OnboardingUpdateSchema, type OnboardingPreferences } from "@alexa-control/shared";
 import {
   AuditListResponseSchema,
   ApplicationListResponseSchema,
@@ -590,6 +591,16 @@ export const createApiClient = (baseUrl: string) => {
   };
 
   return {
+    startSandboxCheckout: (sku: "PRO_MONTHLY" | "PRO_ANNUAL" | "USAGE_PACK", requestId: string) => requestAndValidate(baseUrl, "/api/commercial/sandbox/checkout", SandboxCheckoutResponseSchema, jsonBody(SandboxCheckoutRequestSchema.parse({sku,requestId}))),
+    getSandboxPortal: () => requestAndValidate(baseUrl, "/api/commercial/sandbox/portal", z.object({url:z.url()}).strict(), jsonBody({})),
+    getCommercialAccounts: () => requestAndValidate(baseUrl,"/api/commercial/admin/accounts",z.array(CommercialAccountConfigurationSchema).max(100)),
+    saveCommercialAccount: (input: CommercialAccountConfiguration) => requestAndValidate(baseUrl,"/api/commercial/admin/accounts",CommercialAccountConfigurationSchema,jsonBody(CommercialAccountConfigurationSchema.parse(input),"PATCH")),
+    getBusinessEnquiries: () => requestAndValidate(baseUrl,"/api/commercial/admin/enquiries",z.array(BusinessEnquiryReceiptSchema).max(100)),
+    createBusinessEnquiry: (input: BusinessEnquiryRequest) => requestAndValidate(baseUrl,"/api/commercial/business-enquiries",BusinessEnquiryReceiptSchema,jsonBody(BusinessEnquiryRequestSchema.parse(input))),
+    getCommercialStatus: () => requestAndValidate(baseUrl, "/api/commercial/status", CommercialStatusSchema),
+    saveCommercialPlan: (input: ProductPlanConfiguration) => requestAndValidate(baseUrl, "/api/commercial/admin/plans", ProductPlanConfigurationSchema, jsonBody(ProductPlanConfigurationSchema.parse(input), "PATCH")),
+    getOnboarding: () => requestAndValidate(baseUrl, "/api/commercial/onboarding", OnboardingProfileSchema),
+    saveOnboarding: (version: number, preferences: OnboardingPreferences) => requestAndValidate(baseUrl, "/api/commercial/onboarding", OnboardingProfileSchema, jsonBody(OnboardingUpdateSchema.parse({ version, preferences }), "PATCH")),
     getMarketingResearchTool: () => requestAndValidate(baseUrl, "/api/universal-tools/tools/athena.business-research%3Aresearch_market", UniversalToolInspectionSchema),
     registerMarketingResearchTool: () => requestAndValidate(baseUrl, "/api/universal-tools/finite-providers", z.array(UniversalToolSchema).max(20), jsonBody({ providerId: "athena.business-research", credentialReferenceId: null })),
     reviewMarketingResearchTool: (schemaDigest: string) => requestAndValidate(baseUrl, "/api/universal-tools/tools/athena.business-research%3Aresearch_market/review", UniversalToolReviewSchema,

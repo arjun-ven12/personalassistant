@@ -27,6 +27,7 @@ sealed interface AlexaScreenState {
   data object Login : AlexaScreenState
   data class Registration(val pairingCode: String?, val expiresAt: String?, val status: DeviceTrustStatus?) : AlexaScreenState
   data object BiometricLocked : AlexaScreenState
+  data object Commercial : AlexaScreenState
   data object Shell : AlexaScreenState
 }
 
@@ -36,6 +37,11 @@ private data class PendingApprovalStepUp(val approvalId: String, val challenge: 
 
 data class AlexaUiState(
   val screen: AlexaScreenState = AlexaScreenState.Checking,
+  val commercialStatus: CommercialStatus? = null,
+  val onboarding: OnboardingProfile? = null,
+  val onboardingBusy: Boolean = false,
+  val onboardingError: String? = null,
+  val onboardingObjective: String? = null,
   val connection: ConnectionState = ConnectionState.OFFLINE,
   val health: ApiHealth? = null,
   val summary: AlexaSummary? = null,
@@ -223,6 +229,7 @@ class AlexaViewModel(
   fun login(email: String, password: String) = viewModelScope.launch {
     repository.login(email, password).fold(
       onSuccess = {
+        if (!verifyPrivateWorkspace()) return@fold
         when (repository.registration()?.trustStatus) {
           DeviceTrustStatus.TRUSTED -> requireBiometric()
           DeviceTrustStatus.PENDING -> mutableState.value = mutableState.value.copy(
@@ -235,6 +242,23 @@ class AlexaViewModel(
       onFailure = ::showFailure,
     )
   }
+
+  private suspend fun verifyPrivateWorkspace(): Boolean {
+    val status = repository.commercialStatus().getOrNull()
+    return when (status?.mode) {
+      "PRIVATE_WORKSPACE" -> true
+      "COMMERCIAL_ACCOUNT" -> {
+        mutableState.value = AlexaUiState(screen = AlexaScreenState.Commercial, connection = mutableState.value.connection, commercialStatus = status)
+        false
+      }
+      else -> {
+        repository.clearSession()
+        mutableState.value = AlexaUiState(screen = AlexaScreenState.Login, connection = mutableState.value.connection, error = "Account access could not be verified.")
+        false
+      }
+    }
+  }
+  private fun canPersonalise() = mutableState.value.screen == AlexaScreenState.Shell || mutableState.value.screen == AlexaScreenState.Commercial
 
   fun createPairingIntent() = viewModelScope.launch {
     repository.beginPairing().fold(
@@ -290,6 +314,25 @@ class AlexaViewModel(
     val wasStepUp = pendingApprovalStepUp != null
     pendingApprovalStepUp = null
     mutableState.value = mutableState.value.copy(error = if (wasStepUp) "Approval was not submitted." else "Athena remains locked.")
+  }
+
+  fun openOnboarding() = viewModelScope.launch {
+    if (!canPersonalise()) return@launch
+    mutableState.value = mutableState.value.copy(onboardingBusy = true, onboardingError = null)
+    repository.onboarding().fold(
+      onSuccess = { if (canPersonalise()) mutableState.value = mutableState.value.copy(onboarding = it, onboardingBusy = false) },
+      onFailure = { mutableState.value = mutableState.value.copy(onboardingBusy = false, onboardingError = "Could not load account preferences. Try again.") },
+    )
+  }
+  fun closeOnboarding() { if (!mutableState.value.onboardingBusy) mutableState.value = mutableState.value.copy(onboarding = null, onboardingError = null) }
+  fun consumeOnboardingObjective() { mutableState.value = mutableState.value.copy(onboardingObjective = null) }
+  fun saveOnboarding(input: OnboardingUpdate) = viewModelScope.launch {
+    if (!canPersonalise() || mutableState.value.onboardingBusy || mutableState.value.onboarding == null) return@launch
+    mutableState.value = mutableState.value.copy(onboardingBusy = true, onboardingError = null)
+    repository.saveOnboarding(input).fold(
+      onSuccess = { profile -> if (canPersonalise()) mutableState.value = mutableState.value.copy(onboarding = if (profile.preferences.completed) null else profile, onboardingBusy = false, onboardingObjective = if (profile.preferences.completed && mutableState.value.screen == AlexaScreenState.Shell) profile.preferences.firstObjective else null) },
+      onFailure = { mutableState.value = mutableState.value.copy(onboardingBusy = false, onboardingError = "Preferences could not be saved. Close and reopen to reload the latest version.") },
+    )
   }
 
   fun refresh() = viewModelScope.launch {
@@ -386,6 +429,10 @@ class AlexaViewModel(
     lockController.onBackground(System.currentTimeMillis())
   }
   fun onForeground() {
+    if (mutableState.value.screen == AlexaScreenState.Commercial) {
+      if (lockController.requiresBiometricOnForeground(System.currentTimeMillis())) { repository.clearSession(); mutableState.value = AlexaUiState(screen = AlexaScreenState.Login, connection = mutableState.value.connection) }
+      return
+    }
     if (lockController.requiresBiometricOnForeground(System.currentTimeMillis()) && repository.hasSession()) requireBiometric()
     else if (mutableState.value.screen is AlexaScreenState.Shell) {
       refresh()
@@ -394,7 +441,7 @@ class AlexaViewModel(
   }
   fun lockNow() = requireBiometric()
   fun signOutAndForgetDevice() = viewModelScope.launch {
-    if (mutableState.value.connection == ConnectionState.ONLINE) repository.unregisterPushToken()
+    if (mutableState.value.screen != AlexaScreenState.Commercial && mutableState.value.connection == ConnectionState.ONLINE) repository.unregisterPushToken()
     repository.clearAuthority()
     mutableState.value = AlexaUiState(screen = AlexaScreenState.Login, connection = mutableState.value.connection)
   }
@@ -651,6 +698,7 @@ class AlexaViewModel(
     }
     repository.session().fold(
       onSuccess = {
+        if (!verifyPrivateWorkspace()) return@fold
         when (repository.registration()?.trustStatus) {
           DeviceTrustStatus.TRUSTED -> requireBiometric()
           DeviceTrustStatus.PENDING -> mutableState.value = mutableState.value.copy(
@@ -668,7 +716,7 @@ class AlexaViewModel(
 
   private fun requireBiometric() {
     suspendVoiceActivity()
-    mutableState.value = mutableState.value.copy(screen = AlexaScreenState.BiometricLocked, error = null, engineering = null, engineeringBuild = null, engineeringObjective = null, engineeringIntegration = null, engineeringGitHubBindings = emptyList(), engineeringGitHubRepos = emptyList(), engineeringGitHubMessage = null, engineeringInputs = emptyList())
+    mutableState.value = mutableState.value.copy(screen = AlexaScreenState.BiometricLocked, onboarding = null, onboardingBusy = false, onboardingError = null, onboardingObjective = null, error = null, engineering = null, engineeringBuild = null, engineeringObjective = null, engineeringIntegration = null, engineeringGitHubBindings = emptyList(), engineeringGitHubRepos = emptyList(), engineeringGitHubMessage = null, engineeringInputs = emptyList())
     viewModelScope.launch { biometricRequests.emit(BiometricRequest(BiometricPurpose.UNLOCK)) }
   }
 

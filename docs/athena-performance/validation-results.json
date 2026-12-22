@@ -1,0 +1,161 @@
+{
+  "runDateUtc": "2026-12-19",
+  "command": "pnpm test --reporter=json --outputFile=.local/athena-performance-full.json",
+  "testFiles": 270,
+  "tests": 1633,
+  "passed": 1534,
+  "failed": 0,
+  "skipped": 99,
+  "durationSeconds": 155.3176572265625,
+  "filesWithAllAssertionsSkipped": 36,
+  "skippedByFile": [
+    {
+      "file": "src/agent-economy/portfolio-postgres-store.integration.test.ts",
+      "skipped": 3
+    },
+    {
+      "file": "src/ai/phase20r-f4.postgres.integration.test.ts",
+      "skipped": 11
+    },
+    {
+      "file": "src/cloud-engineering/postgres-store.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/company-data/postgres-store.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/documents/documents.integration.test.ts",
+      "skipped": 11
+    },
+    {
+      "file": "src/durable-execution/postgres-store.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/engineering-integration/postgres-store.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/engineering-dataset/postgres-store.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/engineering-orchestration/postgres-store.integration.test.ts",
+      "skipped": 3
+    },
+    {
+      "file": "src/engineering-runtime/postgres-store.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/executive/postgres-scenarios.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/executive/postgres-store.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/integrations/gmail-live.acceptance.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/integrations/phase26-2.postgres.integration.test.ts",
+      "skipped": 4
+    },
+    {
+      "file": "src/integrations/stripe-live.acceptance.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/marketing/postgres-store.integration.test.ts",
+      "skipped": 5
+    },
+    {
+      "file": "src/mcp/postgres.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/observability/postgres-store.integration.test.ts",
+      "skipped": 3
+    },
+    {
+      "file": "src/persistence/agent-os-delegation-migration.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/persistence/engineering-execution-migration.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/persistence/legacy-repair-review.integration.test.ts",
+      "skipped": 6
+    },
+    {
+      "file": "src/persistence/postgres.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/persistence/unit-of-work.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/persistence/workspace-backfill-migration.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/reflection/postgres-store.integration.test.ts",
+      "skipped": 2
+    },
+    {
+      "file": "src/skill-evolution/postgres-store.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/secure-reader/integration.test.ts",
+      "skipped": 9
+    },
+    {
+      "file": "src/universal-tools/live-analytics.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/universal-tools/live-remote.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/universal-tools/postgres-store.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/workforce-runtime/postgres-store.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "src/voice/postgres-store.integration.test.ts",
+      "skipped": 3
+    },
+    {
+      "file": "ai/distillation/postgres-store.integration.test.ts",
+      "skipped": 5
+    },
+    {
+      "file": "ai/benchmark/postgres.integration.test.ts",
+      "skipped": 1
+    },
+    {
+      "file": "ai/economics/phase20r-b.postgres.integration.test.ts",
+      "skipped": 4
+    },
+    {
+      "file": "ai/economics/phase20r-f3.postgres.integration.test.ts",
+      "skipped": 2
+    }
+  ],
+  "typecheck": "PASS",
+  "lint": "PASS (one existing react-refresh warning)",
+  "build": "PASS in isolated source copy using linked existing dependency installation; initial dependency verification attempt aborted before build, retried with automatic reinstall disabled",
+  "gitDiffCheck": "PASS"
+}

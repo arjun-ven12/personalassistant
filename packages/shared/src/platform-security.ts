@@ -17,6 +17,8 @@ export const RecentAuthPurposeSchema = z.enum([
   "engineering_dataset_policy",
   "engineering_dataset_export",
   "athena_coder_control",
+  "commercial_configuration",
+  "commercial_checkout",
 ]);
 
 export const RecentAuthChallengeRequestSchema = z

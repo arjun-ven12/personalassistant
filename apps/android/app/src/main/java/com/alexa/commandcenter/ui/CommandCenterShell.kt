@@ -92,9 +92,12 @@ fun CommandCenterShell(
   onNotificationPreferences: (NotificationPreferences) -> Unit,
   onApprovalDecisionWithReason: (String, Boolean, String?) -> Unit,
   onCrossDeviceCommandApplied: (String, Boolean, String) -> Unit,
+  onOpenOnboarding: () -> Unit = {},
+  onOnboardingObjectiveConsumed: () -> Unit = {},
 ) {
   var destination by rememberSaveable { mutableStateOf("Home") }
   var secondaryDestination by rememberSaveable { mutableStateOf<String?>(null) }
+  LaunchedEffect(state.onboardingObjective) { if (state.onboardingObjective != null) destination = "Objectives" }
   var selectedApprovalId by rememberSaveable { mutableStateOf<String?>(null) }
   var manageCompanies by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(state.crossDeviceCommand) {
@@ -228,10 +231,12 @@ fun CommandCenterShell(
                 DropdownMenuItem(text = { Text(company.name) }, onClick = { expanded = false; onCompanySelected(company.id) })
               }
               HorizontalDivider()
+              DropdownMenuItem(text = { Text("Personalise Athena") }, onClick = { expanded = false; onOpenOnboarding() })
               DropdownMenuItem(text = { Text("Manage companies") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { expanded = false; manageCompanies = true })
             }
           }
         }
+        state.onboardingError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
         if (manageCompanies && companies != null) {
           CompanyManagementDialog(companies, { manageCompanies = false }, onCompanySelected, onCompanyCreated, onCompanyAction)
         }
@@ -240,7 +245,7 @@ fun CommandCenterShell(
         Box(Modifier.weight(1f)) { when (destination) {
           "Home" -> if (state.portfolioMode) PortfolioHome(state, onCompanySelected, onPortfolioSearch) else ExecutiveHome(state, onRefresh, onObjectiveAction, onApprovalDecision)
           "Engineering" -> EngineeringScreen(state, engineeringActions.copy(approvals = { destination = "Approvals" }))
-          "Objectives" -> ObjectivesScreen(state, onCreateObjective, onObjectiveAction, onModifyObjective)
+          "Objectives" -> ObjectivesScreen(state, onCreateObjective, onObjectiveAction, onModifyObjective, onOnboardingObjectiveConsumed)
           "Workforce" -> WorkforceScreen(state.commandCenter?.workforce, state.agentDetails, onAgentSelected)
           "Approvals" -> ApprovalsScreen(state, selectedApprovalId, { selectedApprovalId = it; if (it.isNotBlank()) onApprovalSelected(it) }, onApprovalDecisionWithReason)
           else -> when (secondaryDestination) {
@@ -612,15 +617,15 @@ private fun AlexaCoreMap(workforce: WorkforceGraph?, connection: ConnectionState
   }
 }
 
-@Composable private fun ObjectivesScreen(state: AlexaUiState, onCreate: (CreateObjectiveRequest) -> Unit, onAction: (String, String) -> Unit, onModify: (String, Int?, String?) -> Unit) {
+@Composable private fun ObjectivesScreen(state: AlexaUiState, onCreate: (CreateObjectiveRequest) -> Unit, onAction: (String, String) -> Unit, onModify: (String, Int?, String?) -> Unit, onOnboardingObjectiveConsumed: () -> Unit) {
   var filter by rememberSaveable { mutableStateOf("ACTIVE") }
-  var createOpen by rememberSaveable { mutableStateOf(false) }
+  var createOpen by rememberSaveable { mutableStateOf(state.onboardingObjective != null) }
   var editing by remember { mutableStateOf<Objective?>(null) }
   val dashboard = state.commandCenter?.objectives
   val objectiveList = dashboard?.objectives.orEmpty().filter { objective ->
     when (filter) { "AT RISK" -> objective.status == "AT_RISK" || objective.deadlineStatus == "AT_RISK" || objective.budgetStatus == "BUDGET_AT_RISK"; "BLOCKED" -> objective.status == "BLOCKED"; "COMPLETED" -> objective.status == "COMPLETED"; else -> objective.status !in setOf("COMPLETED", "CANCELLED") }
   }
-  if (createOpen) ObjectiveCreateDialog(onDismiss = { createOpen = false }, onCreate = { onCreate(it); createOpen = false })
+  if (createOpen) ObjectiveCreateDialog(onDismiss = { createOpen = false; onOnboardingObjectiveConsumed() }, onCreate = { onCreate(it); createOpen = false; onOnboardingObjectiveConsumed() }, initialObjective = state.onboardingObjective.orEmpty())
   editing?.let { objective -> ObjectiveEditDialog(objective, onDismiss = { editing = null }, onSave = { budget, priority -> onModify(objective.id, budget, priority); editing = null }) }
   LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     item { Header("Objectives", "Outcome progress and execution progress are shown separately.", action = { createOpen = true }) }
@@ -652,8 +657,8 @@ private fun AlexaCoreMap(workforce: WorkforceGraph?, connection: ConnectionState
   }, confirmButton = { Button(onClick = { onSave(budget.toIntOrNull(), priority) }) { Text("Apply") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
-@Composable private fun ObjectiveCreateDialog(onDismiss: () -> Unit, onCreate: (CreateObjectiveRequest) -> Unit) {
-  var title by remember { mutableStateOf("") }; var outcome by remember { mutableStateOf("") }; var budget by remember { mutableStateOf("100") }; var priority by remember { mutableStateOf("NORMAL") }
+@Composable private fun ObjectiveCreateDialog(onDismiss: () -> Unit, onCreate: (CreateObjectiveRequest) -> Unit, initialObjective: String = "") {
+  var title by remember { mutableStateOf(initialObjective.take(160)) }; var outcome by remember { mutableStateOf(initialObjective.take(1000)) }; var budget by remember { mutableStateOf("100") }; var priority by remember { mutableStateOf("NORMAL") }
   AlertDialog(onDismissRequest = onDismiss, title = { Text("Create objective") }, text = {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedTextField(title, { title = it }, label = { Text("What should Athena achieve?") })

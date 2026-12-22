@@ -160,6 +160,7 @@ export interface ApiRouteContext {
   };
   deploymentMode: "private" | "cloud";
   identity: IdentityService;
+  assertLegacyOwner?: (ownerId: string) => Promise<void>;
   security: SecurityMiddleware;
   companies: CompanyService;
   companyContext: CompanyContextResolver;

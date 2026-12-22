@@ -22,6 +22,7 @@ export interface SecurityMiddlewareOptions {
   executionEnabled: () => boolean;
   privateNetworkRequired?: boolean;
   securityState?: SecurityStateService;
+  assertSessionRoute?: (ownerId: string, method: string, registeredRoute: string | undefined) => Promise<void>;
 }
 
 const DeviceIdHeaderSchema = z.string().uuid();
@@ -47,10 +48,9 @@ export class SecurityMiddleware {
           "A valid session is required.",
         );
       }
-      this.#identities.set(
-        request,
-        await this.identityService.authenticateToken(token),
-      );
+      const identity = await this.identityService.authenticateToken(token);
+      await this.options.assertSessionRoute?.(identity.user.id, request.method, request.routeOptions.url);
+      this.#identities.set(request, identity);
     } catch (error) {
       this.auditDenial(request, "Authentication failed.");
       throw error;

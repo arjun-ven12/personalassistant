@@ -76,6 +76,7 @@ const isRetryable = (error: unknown) =>
 
 export class AIRouterService {
   private companyDataPolicy?: (ownerId: string, companyId: string, sensitivity: z.infer<typeof AIDataRoutingPolicySchema>["sensitivity"]) => Promise<unknown>;
+  private privateWorkspaceGuard?: (ownerId: string) => Promise<void>;
   private emergencyStopCheck: () => Promise<boolean> = () => Promise.resolve(false);
   private agentEconomy?: AgentInternalEconomyAccounting;
   private readonly attempts: Array<{ response: AIRouterResponse; ownerId: string | null; companyId: string | null }> = [];
@@ -118,6 +119,8 @@ export class AIRouterService {
     this.beginDraining();
     this.activeRequests.cancelAll();
   }
+
+  setPrivateWorkspaceGuard(check: (ownerId: string) => Promise<void>) { this.privateWorkspaceGuard = check; }
 
   setEmergencyStopCheck(check: () => Promise<boolean>) {
     this.emergencyStopCheck = check;
@@ -285,6 +288,7 @@ export class AIRouterService {
             allowCloud: false,
           })
         : companyScopedRequest;
+    if (request.economicContext) await this.privateWorkspaceGuard?.(request.economicContext.ownerId);
     const canonicalRequestId = request.requestId ?? crypto.randomUUID();
     const routeId = crypto.randomUUID();
     let active;

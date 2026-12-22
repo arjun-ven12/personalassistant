@@ -1,0 +1,336 @@
+import {
+  CommercialStatusSchema,
+  ProductAccountSchema,
+  ProductPlanConfigurationSchema,
+  OnboardingUpdateSchema,
+  CommercialAccountConfigurationSchema,
+  BusinessEnquiryRequestSchema,
+  SandboxCheckoutRequestSchema,
+  SandboxCheckoutResponseSchema,
+} from "@alexa-control/shared";
+import type { FastifyInstance } from "fastify";
+import type { ApiRouteContext } from "./context.js";
+import {
+  MemoryOnboardingStore,
+  OnboardingService,
+  PostgresOnboardingStore,
+} from "../commercial/onboarding.js";
+import type { PostgresDatabase } from "../persistence/database.js";
+import { ApiSecurityError } from "../identity/errors.js";
+import { CommercialPlanStore } from "../commercial/plans.js";
+import { BillingEventService } from "../commercial/billing-events.js";
+import { PaddleSandboxProvider } from "../commercial/paddle.js";
+import { z } from "zod";
+import { SandboxCheckoutService } from "../commercial/checkouts.js";
+import { CommercialAccountStore } from "../commercial/accounts.js";
+import { resolveProductEntitlements } from "../commercial/entitlements.js";
+
+export const registerCommercialRoutes = (
+  app: FastifyInstance,
+  context: ApiRouteContext,
+  database: PostgresDatabase | undefined,
+  production: boolean,
+  adminOwnerId?: string,
+  sandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string },
+) => {
+  const service = database
+    ? new OnboardingService(new PostgresOnboardingStore(database))
+    : production
+      ? null
+      : new OnboardingService(new MemoryOnboardingStore());
+  const available = () => {
+    if (!service)
+      throw new ApiSecurityError(
+        503,
+        "ONBOARDING_STORAGE_UNAVAILABLE",
+        "Onboarding storage is unavailable.",
+      );
+    return service;
+  };
+  const plans = database ? new CommercialPlanStore(database) : undefined;
+  const accounts = database ? new CommercialAccountStore(database) : undefined;
+  const checkout =
+    database && sandbox && !production
+      ? new SandboxCheckoutService(database, sandbox)
+      : undefined;
+  if (database && sandbox && !production) {
+    const provider = new PaddleSandboxProvider(
+      sandbox.apiKey,
+      sandbox.signingSecret,
+      {},
+      sandbox.checkoutOrigin,
+    );
+    const events = new BillingEventService(database, provider);
+    void app.register((scope, _options, done) => {
+      scope.removeContentTypeParser("application/json");
+      scope.addContentTypeParser(
+        "application/json",
+        { parseAs: "buffer", bodyLimit: 1_000_000 },
+        (_request, body, done) => done(null, body),
+      );
+      scope.post("/api/commercial/paddle/webhook", async (request) => {
+        const signature = z
+          .string()
+          .max(2048)
+          .safeParse(request.headers["paddle-signature"]);
+        if (!signature.success || !Buffer.isBuffer(request.body))
+          throw new ApiSecurityError(
+            401,
+            "PADDLE_SIGNATURE_INVALID",
+            "Webhook authentication failed.",
+          );
+        try {
+          provider.verifyEvent(request.body, signature.data);
+        } catch {
+          throw new ApiSecurityError(
+            401,
+            "PADDLE_SIGNATURE_INVALID",
+            "Webhook authentication failed.",
+          );
+        }
+        return events.accept(request.body, signature.data);
+      });
+      done();
+    });
+  }
+  app.get(
+    "/api/commercial/status",
+    { preHandler: [context.security.requireAuthentication] },
+    async (request) => {
+      const ownerId = context.security.getIdentity(request).user.id;
+      const adminAvailable = Boolean(database && adminOwnerId === ownerId);
+      if (!database)
+        return CommercialStatusSchema.parse({
+          mode: "PRIVATE_WORKSPACE",
+          account: null,
+          adminAvailable: false,
+          checkoutAvailable: false,
+          availableUnits: null,
+          plans: [],
+        });
+      const result = await database.pool.query<{ record: unknown }>(
+        "SELECT record FROM commercial_accounts WHERE owner_id=$1",
+        [ownerId],
+      );
+      const account = result.rows[0]
+        ? ProductAccountSchema.parse(result.rows[0].record)
+        : null;
+      if (account && account.ownerId !== ownerId)
+        throw new ApiSecurityError(
+          403,
+          "COMMERCIAL_ACCOUNT_INVALID",
+          "Commercial account unavailable.",
+        );
+      const balance = account
+        ? await database.pool.query<{ balance: string }>(
+            "SELECT coalesce(sum(remaining),0)::text balance FROM commercial_usage_grants WHERE owner_id=$1 AND (expires_at IS NULL OR expires_at>now())",
+            [ownerId],
+          )
+        : null;
+      const planRecords = account || adminAvailable ? await plans!.list() : [];
+      const effectiveEntitlements = account
+        ? resolveProductEntitlements(
+            account,
+            planRecords.find((item) => item.plan === account.plan),
+          )
+        : null;
+      const sandboxSkus = checkout ? await checkout.options(ownerId) : [];
+      return CommercialStatusSchema.parse({
+        mode: account ? "COMMERCIAL_ACCOUNT" : "PRIVATE_WORKSPACE",
+        account,
+        effectiveEntitlements,
+        adminAvailable,
+        checkoutAvailable: sandboxSkus.length > 0,
+        businessEnquiryAvailable: true,
+        sandboxSkus,
+        availableUnits: balance ? Number(balance.rows[0]?.balance) : null,
+        plans: adminAvailable ? planRecords : [],
+      });
+    },
+  );
+  if (checkout) {
+    const guards = [
+      context.security.requireAuthentication,
+      context.security.requireTrustedOrigin,
+      context.security.requireCsrf,
+      context.security.verifyTransportNetwork,
+    ];
+    app.post(
+      "/api/commercial/sandbox/checkout",
+      { preHandler: guards },
+      async (request) => {
+        const identity = context.security.getIdentity(request);
+        const input = SandboxCheckoutRequestSchema.parse(request.body);
+        await context.securityState.consumeGrant(identity, "commercial_checkout");
+        const result = await checkout.start(
+          identity.user.id,
+          input.sku,
+          input.requestId,
+        );
+        await context.identity.store.appendAudit({
+          eventType: "COMMERCIAL_SANDBOX_CHECKOUT_CREATED",
+          userId: identity.user.id,
+          requestId: request.id,
+          ipAddress: request.ip,
+          outcome: "SUCCESS",
+          reason: "Sandbox checkout prepared.",
+        });
+        return SandboxCheckoutResponseSchema.parse(result);
+      },
+    );
+    app.post(
+      "/api/commercial/sandbox/portal",
+      { preHandler: guards },
+      async (request) => {
+        const identity = context.security.getIdentity(request);
+        await context.securityState.consumeGrant(identity, "commercial_checkout");
+        return { url: await checkout.portal(identity.user.id) };
+      },
+    );
+  }
+  const accountMutations = [
+    context.security.requireAuthentication,
+    context.security.requireTrustedOrigin,
+    context.security.requireCsrf,
+  ];
+  const requireAdmin = (ownerId: string) => {
+    if (!database || !accounts || ownerId !== adminOwnerId)
+      throw new ApiSecurityError(
+        403,
+        "COMMERCIAL_ADMIN_REQUIRED",
+        "Commercial administrator access is required.",
+      );
+    return accounts;
+  };
+  app.get(
+    "/api/commercial/admin/accounts",
+    { preHandler: [context.security.requireAuthentication] },
+    async (request) =>
+      requireAdmin(context.security.getIdentity(request).user.id).list(),
+  );
+  app.patch(
+    "/api/commercial/admin/accounts",
+    { preHandler: [...accountMutations, context.security.verifyTransportNetwork] },
+    async (request) => {
+      const identity = context.security.getIdentity(request);
+      const store = requireAdmin(identity.user.id);
+      const input = CommercialAccountConfigurationSchema.parse(request.body);
+      return database!.transaction(`commercial:${input.account.ownerId}`, async () => {
+        await context.securityState.consumeGrant(identity, "commercial_configuration");
+        const result = await store.update(input);
+        await context.identity.store.appendAudit({
+          eventType: "COMMERCIAL_CONFIGURATION_UPDATED",
+          userId: identity.user.id,
+          ipAddress: request.ip,
+          requestId: request.id,
+          outcome: "SUCCESS",
+          reason: "Registered commercial account configuration updated.",
+        });
+        return result;
+      });
+    },
+  );
+  app.get(
+    "/api/commercial/admin/enquiries",
+    { preHandler: [context.security.requireAuthentication] },
+    async (request) =>
+      requireAdmin(context.security.getIdentity(request).user.id).listEnquiries(),
+  );
+  app.post(
+    "/api/commercial/business-enquiries",
+    {
+      preHandler: accountMutations,
+      config: { rateLimit: { max: 5, timeWindow: "1 hour" } },
+    },
+    async (request) => {
+      if (!database || !accounts)
+        throw new ApiSecurityError(
+          503,
+          "BUSINESS_ENQUIRY_UNAVAILABLE",
+          "Business enquiry storage is unavailable.",
+        );
+      const ownerId = context.security.getIdentity(request).user.id;
+      const input = BusinessEnquiryRequestSchema.parse(request.body);
+      return database.transaction(`commercial-enquiry:${ownerId}`, async () => {
+        const receipt = await accounts.submitEnquiry(ownerId, input);
+        await context.identity.store.appendAudit({
+          eventType: "COMMERCIAL_BUSINESS_ENQUIRY_CREATED",
+          userId: ownerId,
+          ipAddress: request.ip,
+          requestId: request.id,
+          outcome: "SUCCESS",
+          reason: "Business enquiry stored for administrative review.",
+        });
+        return receipt;
+      });
+    },
+  );
+  app.patch(
+    "/api/commercial/admin/plans",
+    {
+      preHandler: [
+        context.security.requireAuthentication,
+        context.security.requireTrustedOrigin,
+        context.security.requireCsrf,
+        context.security.verifyTransportNetwork,
+      ],
+    },
+    async (request) => {
+      const identity = context.security.getIdentity(request);
+      if (!database || !plans || identity.user.id !== adminOwnerId)
+        throw new ApiSecurityError(
+          403,
+          "COMMERCIAL_ADMIN_REQUIRED",
+          "Commercial administrator access is required.",
+        );
+      const input = ProductPlanConfigurationSchema.parse(request.body);
+      return database.transaction(`commercial-plan:${input.plan}`, async () => {
+        await context.securityState.consumeGrant(identity, "commercial_configuration");
+        const updated = await plans.save(input);
+        await context.identity.store.appendAudit({
+          eventType: "COMMERCIAL_CONFIGURATION_UPDATED",
+          userId: identity.user.id,
+          ipAddress: request.ip,
+          requestId: request.id,
+          outcome: "SUCCESS",
+          reason: "Commercial plan configuration updated.",
+        });
+        return updated;
+      });
+    },
+  );
+  app.get(
+    "/api/commercial/onboarding",
+    { preHandler: [context.security.requireAuthentication] },
+    (request) => available().get(context.security.getIdentity(request).user.id),
+  );
+  app.patch(
+    "/api/commercial/onboarding",
+    {
+      preHandler: [
+        context.security.requireAuthentication,
+        context.security.requireTrustedOrigin,
+        context.security.requireCsrf,
+      ],
+    },
+    async (request) => {
+      const ownerId = context.security.getIdentity(request).user.id;
+      const input = OnboardingUpdateSchema.parse(request.body);
+      const save = async () => {
+        const result = await available().save(ownerId, input);
+        await context.identity.store.appendAudit({
+          eventType: "ONBOARDING_PREFERENCES_UPDATED",
+          userId: ownerId,
+          ipAddress: request.ip,
+          requestId: request.id,
+          outcome: "SUCCESS",
+          reason: "Account onboarding preferences updated.",
+        });
+        return result;
+      };
+      return database
+        ? database.transaction(`commercial-onboarding:${ownerId}`, save)
+        : save();
+    },
+  );
+};

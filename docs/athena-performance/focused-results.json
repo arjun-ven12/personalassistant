@@ -1,0 +1,57 @@
+{
+  "tests": 96,
+  "passed": 96,
+  "failed": 0,
+  "skipped": 0,
+  "files": [
+    {
+      "file": "business-os/service.test.ts",
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 20.567791
+    },
+    {
+      "file": "cross-application-workflows/service.test.ts",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 54.346501000000046
+    },
+    {
+      "file": "engineering-delivery/service.test.ts",
+      "passed": 35,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 1629.4866219999994
+    },
+    {
+      "file": "engineering-orchestration/ai-worker.test.ts",
+      "passed": 23,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 45.52012600000023
+    },
+    {
+      "file": "marketing/recovery.test.ts",
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 26.86525000000006
+    },
+    {
+      "file": "marketing/research-tool.test.ts",
+      "passed": 24,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 17.21754299999992
+    },
+    {
+      "file": "workflows/service.test.ts",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "assertionDurationMs": 20.371959000000004
+    }
+  ]
+}

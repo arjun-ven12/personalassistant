@@ -69,6 +69,7 @@ const authenticateDeviceSummary = async (
       "DUPLICATE_NONCE",
       "The signed request was replayed.",
     );
+  await context.assertLegacyOwner?.(device.ownerId);
   DeviceSummaryPayloadSchema.parse(envelope.payload);
   const touched = { ...device, lastSeen: now.toISOString() };
   await context.identity.store.updateDevice(touched);

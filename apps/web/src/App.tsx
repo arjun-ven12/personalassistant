@@ -1,3 +1,5 @@
+import { CommercialSettings } from "./CommercialSettings.js";
+import { Onboarding } from "./Onboarding.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -173,10 +175,14 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     retry: false,
   });
   const authenticated = Boolean(auth.data?.authenticated && auth.data.user);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const commercialStatus = useQuery({ queryKey: ["commercial-status"], queryFn: apiClient.getCommercialStatus, enabled: authenticated, retry: false });
+  const privateWorkspace = authenticated && commercialStatus.data?.mode === "PRIVATE_WORKSPACE";
+  const onboarding = useQuery({ queryKey: ["commercial-onboarding"], queryFn: apiClient.getOnboarding, enabled: authenticated, retry: false });
   const companies = useQuery({
     queryKey: ["companies"],
     queryFn: apiClient.getCompanies,
-    enabled: authenticated,
+    enabled: privateWorkspace,
     retry: false,
   });
   const selectCompany = useMutation({
@@ -194,7 +200,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     queryKey: ["spatial-command-space"],
     queryFn: apiClient.getSpatialCommandSpace,
     refetchInterval: 30_000,
-    enabled: authenticated,
+    enabled: privateWorkspace,
   });
   const setSpatialMode = useMutation({
     mutationFn: apiClient.setSpatialMode,
@@ -219,7 +225,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     queryKey: ["approvals", "pending-shortcut"],
     queryFn: () => apiClient.getApprovals("PENDING"),
     refetchInterval: 15_000,
-    enabled: authenticated,
+    enabled: privateWorkspace,
   });
 
   useEffect(() => {
@@ -230,17 +236,21 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     return <main className="loading-screen">Checking secure session…</main>;
   }
   if (auth.error instanceof ApiClientError && auth.error.status === 401) {
-    return <AuthPage apiClient={apiClient} />;
+    return <AuthPage apiClient={apiClient} onRegistered={() => setOnboardingOpen(true)} />;
   }
   if (!auth.data?.authenticated || !auth.data.user) {
-    return <AuthPage apiClient={apiClient} />;
+    return <AuthPage apiClient={apiClient} onRegistered={() => setOnboardingOpen(true)} />;
   }
 
   const logout = async () => {
+    setOnboardingOpen(false);
     await apiClient.logout();
     queryClient.clear();
     await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
   };
+  if (commercialStatus.isPending) return <main className="loading-screen">Checking account access…</main>;
+  if (!commercialStatus.data) return <main className="loading-screen"><p>Account access could not be verified.</p><button type="button" onClick={() => void commercialStatus.refetch()}>Retry</button><button type="button" onClick={() => void logout()}>Log out</button></main>;
+  if (commercialStatus.data.mode === "COMMERCIAL_ACCOUNT") return <main className="commercial-workspace"><header><span className="product-name">Athena OS</span><button type="button" className="text-button" onClick={() => void logout()}>Log out</button></header><section><h1>Account workspace</h1><p>Your plan and preferences are available. Commercial execution is pending capability review.</p>{onboarding.data && <button type="button" className="text-button" onClick={() => setOnboardingOpen(true)}>{onboarding.data.preferences.completed ? "Edit preferences" : "Set up Athena"}</button>}<CommercialSettings apiClient={apiClient}/></section>{onboardingOpen && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} canPrepareObjective={false} onClose={() => setOnboardingOpen(false)} onEnter={() => setOnboardingOpen(false)}/>}</main>;
   const selectTab = (route: string, tab: string) => navigate(`${route}?tab=${tab}`);
   const spatialModeEnabled =
     commandSpace.data?.preferences[0]?.spatialModeEnabled ?? false;
@@ -368,7 +378,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     {
       id: "sessions",
       label: "Sessions",
-      content: <SettingsPage apiClient={apiClient} />,
+      content: <SettingsPage apiClient={apiClient} {...(onboarding.data ? { onPersonalise: () => setOnboardingOpen(true) } : {})} />,
     },
     {
       id: "audit",
@@ -433,6 +443,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     <SpatialFrameworkProvider onInteraction={recordSpatialInteraction}>
       <PersistentSpatialRuntimeProvider apiClient={apiClient} onNavigate={navigate}>
         <PersistentVoiceRuntimeProvider apiClient={apiClient} onNavigate={navigate}>
+          {onboardingOpen && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} onClose={() => setOnboardingOpen(false)} onEnter={() => { setOnboardingOpen(false); navigate("/objectives?onboarding=1"); }} />}
           {spatialModeEnabled ? (
             <SpatialCommandSpace
               apiClient={apiClient}
@@ -471,6 +482,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     <kbd>⌘K</kbd>
                   </div>
                   <div className="owner-menu">
+                    {onboarding.data && <button type="button" className="text-button" onClick={() => setOnboardingOpen(true)}>{onboarding.data.preferences.completed ? "Personalise" : "Set up Athena"}</button>}
                     <label className="company-switcher">
                       <span>Company</span>
                       <select
@@ -576,7 +588,10 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                 </aside>
 
                 <main className="content">
-                  {pathname === "/" ? <Dashboard apiClient={apiClient} /> : null}
+                  {pathname === "/" ? <>
+                    {onboarding.data?.preferences.completed && <section className="workspace-recommendations" aria-label="Recommended workspace shortcuts"><span>Recommended for you</span>{onboarding.data.recommendations.map(item => <button key={item.route} type="button" className="text-button" onClick={() => navigate(item.route)}>{item.label}</button>)}</section>}
+                    <Dashboard apiClient={apiClient} />
+                  </> : null}
                   {pathname === "/devices" ? (
                     <DevicesPage apiClient={apiClient} />
                   ) : null}
@@ -647,7 +662,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     </OperationalPage>
                   ) : null}
                   {pathname === "/objectives" ? (
-                    <ObjectivesPage apiClient={apiClient} />
+                    <ObjectivesPage key={new URLSearchParams(search).has("onboarding") ? "onboarding-objectives" : "objectives"} apiClient={apiClient} />
                   ) : null}
                   {pathname === "/marketing" ? (
                     <MarketingCampaignsPage apiClient={apiClient} />

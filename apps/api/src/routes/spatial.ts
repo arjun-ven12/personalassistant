@@ -72,6 +72,7 @@ const authenticateNativeSpatialDevice = async (
       "DUPLICATE_NONCE",
       "The signed request was replayed.",
     );
+  await context.assertLegacyOwner?.(device.ownerId);
   return {
     device,
     networkState: network.state,

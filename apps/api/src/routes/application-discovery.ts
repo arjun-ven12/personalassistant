@@ -73,6 +73,7 @@ const authenticateDiscoveryDevice = async (
       "DUPLICATE_NONCE",
       "The signed request was replayed.",
     );
+  await context.assertLegacyOwner?.(device.ownerId);
   return { device, envelope };
 };
 

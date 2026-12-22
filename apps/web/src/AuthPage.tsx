@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 
 import { ApiClientError, type ApiClient } from "./api.js";
 
-export const AuthPage = ({ apiClient }: { apiClient: ApiClient }) => {
+export const AuthPage = ({ apiClient, onRegistered }: { apiClient: ApiClient; onRegistered?: () => void }) => {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +25,7 @@ export const AuthPage = ({ apiClient }: { apiClient: ApiClient }) => {
     },
     onSuccess: async () => {
       setError(null);
+      if (mode === "register") onRegistered?.();
       await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
     },
     onError: (reason) => {

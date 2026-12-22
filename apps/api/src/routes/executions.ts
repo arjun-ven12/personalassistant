@@ -103,6 +103,7 @@ const authenticateAgent = async (request: FastifyRequest, context: ApiRouteConte
       "DUPLICATE_NONCE",
       "The signed request was replayed.",
     );
+  await context.assertLegacyOwner?.(device.ownerId);
   const touched = { ...device, lastSeen: now.toISOString() };
   await context.identity.store.updateDevice(touched);
   return { device: touched, operation: AgentOperationSchema.parse(envelope.payload) };

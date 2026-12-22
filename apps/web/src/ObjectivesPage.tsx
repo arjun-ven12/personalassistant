@@ -11,7 +11,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useState } from "react";
-import { bestSourcedCompanyRecords, independentSourceHosts, requiredIndependentSources } from "@alexa-control/shared";
+import { bestSourcedCompanyRecords, independentSourceHosts, requiredIndependentSources, type OnboardingProfile } from "@alexa-control/shared";
 import { ApiClientError, type ApiClient } from "./api.js";
 import { ObjectiveExperimentsPanel } from "./ObjectiveExperimentsPanel.js";
 import {
@@ -51,9 +51,10 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const [tab, setTab] = useState<Tab>("overview");
   const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(window.location.search).get("selected"));
-  const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState("");
-  const [outcome, setOutcome] = useState("");
+  const onboardingObjective = new URLSearchParams(window.location.search).get("onboarding") === "1" ? client.getQueryData<OnboardingProfile>(["commercial-onboarding"])?.preferences.firstObjective : undefined;
+  const [creating, setCreating] = useState(Boolean(onboardingObjective));
+  const [title, setTitle] = useState(onboardingObjective?.slice(0, 120) ?? "");
+  const [outcome, setOutcome] = useState(onboardingObjective ?? "");
   const [metric, setMetric] = useState("");
   const [target, setTarget] = useState(1);
   const [deadline, setDeadline] = useState("");
