@@ -655,6 +655,7 @@ export interface BuildApiOptions {
   workers?: WorkerService;
   infrastructureOptions?: InfrastructureServiceOptions;
   database?: PostgresDatabase;
+  commercialSignupEnabled?: boolean;
   commercialAdminOwnerId?: string;
   paddleSandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string };
   serverExecutionSigner?: ServerExecutionSigner;
@@ -816,6 +817,7 @@ export const buildApi = async ({
     vectorDimensions: 1536,
   },
   database,
+  commercialSignupEnabled = false,
   commercialAdminOwnerId,
   paddleSandbox,
   serverExecutionSigner,
@@ -3620,7 +3622,7 @@ export const buildApi = async ({
   }
   registerDocumentRoutes(app, context, documentService);
   registerAuthRoutes(app, context);
-  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox);
+  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox, commercialSignupEnabled);
   registerCompanyRoutes(app, context);
   registerCompanyDataRoutes(app, context);
   registerPortfolioRoutes(app, context);

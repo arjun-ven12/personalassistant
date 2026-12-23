@@ -1,5 +1,10 @@
 import {
   CommercialStatusSchema,
+  CommercialSignupStatusSchema,
+  SandboxBillingBindingRequestSchema,
+  PaymentCustomerBindingSchema,
+  RegisterRequestSchema,
+  AuthSuccessResponseSchema,
   ProductAccountSchema,
   ProductPlanConfigurationSchema,
   OnboardingUpdateSchema,
@@ -23,6 +28,9 @@ import { PaddleSandboxProvider } from "../commercial/paddle.js";
 import { z } from "zod";
 import { SandboxCheckoutService } from "../commercial/checkouts.js";
 import { CommercialAccountStore } from "../commercial/accounts.js";
+import { PostgresIdentityStore } from "../identity/postgres-store.js";
+import { CommercialEnrollmentService } from "../commercial/enrollment.js";
+import { CommercialAccessBoundary } from "../commercial/access-boundary.js";
 import { resolveProductEntitlements } from "../commercial/entitlements.js";
 
 export const registerCommercialRoutes = (
@@ -32,6 +40,7 @@ export const registerCommercialRoutes = (
   production: boolean,
   adminOwnerId?: string,
   sandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string },
+  signupEnabled = false,
 ) => {
   const service = database
     ? new OnboardingService(new PostgresOnboardingStore(database))
@@ -47,6 +56,62 @@ export const registerCommercialRoutes = (
       );
     return service;
   };
+  const enrollment =
+    signupEnabled &&
+    database &&
+    context.identity.store instanceof PostgresIdentityStore &&
+    context.identity.store.usesPool(database.pool)
+      ? new CommercialEnrollmentService(database)
+      : undefined;
+  app.get("/api/commercial/signup-status", () =>
+    CommercialSignupStatusSchema.parse({ enabled: Boolean(enrollment) }),
+  );
+  app.post(
+    "/api/commercial/register",
+    {
+      preHandler: [context.security.requireTrustedOrigin],
+      config: { rateLimit: { max: 3, timeWindow: "15 minutes" } },
+    },
+    async (request, reply) => {
+      if (!enrollment)
+        throw new ApiSecurityError(
+          503,
+          "CUSTOMER_SIGNUP_DISABLED",
+          "Customer signup is currently unavailable.",
+        );
+      const input = RegisterRequestSchema.parse(request.body);
+      const ownerId = await enrollment.register(input, {
+        ipAddress: request.ip,
+        requestId: request.id,
+      });
+      const metadata = {
+        ipAddress: request.ip,
+        userAgent: request.headers["user-agent"]?.slice(0, 500) ?? "unknown",
+      };
+      const result = await context.identity.login(
+        { email: input.email, password: input.password },
+        metadata,
+      );
+      if (result.user.id !== ownerId)
+        throw new ApiSecurityError(
+          403,
+          "ACCOUNT_AUTHORITY_UNKNOWN",
+          "Account authority is unavailable.",
+        );
+      reply.setCookie(context.cookieName, result.token, {
+        path: "/",
+        httpOnly: true,
+        sameSite: "strict",
+        secure: context.secureCookies,
+        maxAge: context.sessionTtlSeconds,
+      });
+      return AuthSuccessResponseSchema.parse({
+        success: true,
+        user: result.user,
+        session: result.session,
+      });
+    },
+  );
   const plans = database ? new CommercialPlanStore(database) : undefined;
   const accounts = database ? new CommercialAccountStore(database) : undefined;
   const checkout =
@@ -98,10 +163,16 @@ export const registerCommercialRoutes = (
     { preHandler: [context.security.requireAuthentication] },
     async (request) => {
       const ownerId = context.security.getIdentity(request).user.id;
-      const adminAvailable = Boolean(database && adminOwnerId === ownerId);
+      const kind = database
+        ? await new CommercialAccessBoundary(database).accountKind(ownerId)
+        : "PRIVATE_OWNER";
+      const adminAvailable = Boolean(
+        database && kind === "PRIVATE_OWNER" && adminOwnerId === ownerId,
+      );
       if (!database)
         return CommercialStatusSchema.parse({
           mode: "PRIVATE_WORKSPACE",
+          role: "PRIVATE_OWNER",
           account: null,
           adminAvailable: false,
           checkoutAvailable: false,
@@ -115,7 +186,10 @@ export const registerCommercialRoutes = (
       const account = result.rows[0]
         ? ProductAccountSchema.parse(result.rows[0].record)
         : null;
-      if (account && account.ownerId !== ownerId)
+      if (
+        (kind === "CUSTOMER") !== Boolean(account) ||
+        (account && account.ownerId !== ownerId)
+      )
         throw new ApiSecurityError(
           403,
           "COMMERCIAL_ACCOUNT_INVALID",
@@ -137,10 +211,16 @@ export const registerCommercialRoutes = (
       const sandboxSkus = checkout ? await checkout.options(ownerId) : [];
       return CommercialStatusSchema.parse({
         mode: account ? "COMMERCIAL_ACCOUNT" : "PRIVATE_WORKSPACE",
+        role: account
+          ? "CUSTOMER"
+          : adminAvailable
+            ? "COMMERCIAL_ADMIN"
+            : "PRIVATE_OWNER",
         account,
         effectiveEntitlements,
         adminAvailable,
         checkoutAvailable: sandboxSkus.length > 0,
+        sandboxProviderConfigured: Boolean(checkout),
         businessEnquiryAvailable: true,
         sandboxSkus,
         availableUnits: balance ? Number(balance.rows[0]?.balance) : null,
@@ -202,6 +282,84 @@ export const registerCommercialRoutes = (
       );
     return accounts;
   };
+  app.post(
+    "/api/commercial/admin/billing-binding",
+    { preHandler: [...accountMutations, context.security.verifyTransportNetwork] },
+    async (request) => {
+      const identity = context.security.getIdentity(request);
+      requireAdmin(identity.user.id);
+      if (!database || !checkout || !sandbox || production)
+        throw new ApiSecurityError(
+          503,
+          "SANDBOX_BILLING_UNAVAILABLE",
+          "Configure a sandbox payment provider first.",
+        );
+      const input = SandboxBillingBindingRequestSchema.parse(request.body);
+      const user = await context.identity.store.findUserById(input.ownerId);
+      if (
+        !user ||
+        (await new CommercialAccessBoundary(database).accountKind(user.id)) !==
+          "CUSTOMER"
+      )
+        throw new ApiSecurityError(
+          404,
+          "COMMERCIAL_ACCOUNT_UNAVAILABLE",
+          "Registered customer account unavailable.",
+        );
+      await context.securityState.consumeGrant(identity, "commercial_configuration");
+      const provider = new PaddleSandboxProvider(
+        sandbox.apiKey,
+        sandbox.signingSecret,
+        {},
+        sandbox.checkoutOrigin,
+      );
+      try {
+        await provider.verifyCustomer(input.customerId, user.email);
+      } catch {
+        throw new ApiSecurityError(
+          409,
+          "BILLING_CUSTOMER_UNVERIFIED",
+          "The sandbox customer could not be verified against the account.",
+        );
+      }
+      return database.transaction(`commercial:${input.ownerId}`, async () => {
+        const existing = await database.pool.query<{ customer_id: string }>(
+          "SELECT customer_id FROM commercial_paddle_bindings WHERE owner_id=$1 FOR UPDATE",
+          [input.ownerId],
+        );
+        if (
+          existing.rows[0]?.customer_id &&
+          existing.rows[0].customer_id !== input.customerId
+        )
+          throw new ApiSecurityError(
+            409,
+            "BILLING_BINDING_EXISTS",
+            "Account already has a different billing customer.",
+          );
+        if (!existing.rows[0]) {
+          const created = await database.pool.query(
+            "INSERT INTO commercial_paddle_bindings(owner_id,customer_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+            [input.ownerId, input.customerId],
+          );
+          if (created.rowCount !== 1)
+            throw new ApiSecurityError(
+              409,
+              "BILLING_BINDING_EXISTS",
+              "The requested billing binding is unavailable.",
+            );
+        }
+        await context.identity.store.appendAudit({
+          eventType: "COMMERCIAL_CONFIGURATION_UPDATED",
+          userId: identity.user.id,
+          ipAddress: request.ip,
+          requestId: request.id,
+          outcome: "SUCCESS",
+          reason: "Sandbox payment customer binding verified.",
+        });
+        return PaymentCustomerBindingSchema.parse(input);
+      });
+    },
+  );
   app.get(
     "/api/commercial/admin/accounts",
     { preHandler: [context.security.requireAuthentication] },

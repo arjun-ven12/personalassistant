@@ -1,5 +1,6 @@
 import {
   CommercialAccountConfigurationSchema,
+  CommercialAccountAdminViewSchema,
   BusinessEnquiryReceiptSchema,
   type CommercialAccountConfiguration,
   type BusinessEnquiryRequest,
@@ -14,8 +15,10 @@ export class CommercialAccountStore {
       owner_id: string;
       version: number;
       record: unknown;
+      email: string;
+      display_name: string;
     }>(
-      "SELECT owner_id,version,record FROM commercial_accounts ORDER BY owner_id LIMIT 100",
+      "SELECT a.owner_id,a.version,a.record,o.email,coalesce(o.record->>'displayName',o.email) AS display_name FROM commercial_accounts a JOIN owners o ON o.id=a.owner_id WHERE o.account_kind='CUSTOMER' ORDER BY a.owner_id LIMIT 100",
     );
     return result.rows.map((row) => {
       const record = CommercialAccountConfigurationSchema.parse({
@@ -24,7 +27,12 @@ export class CommercialAccountStore {
       });
       if (record.account.ownerId !== row.owner_id)
         throw new Error("COMMERCIAL_ACCOUNT_STATE_INCONSISTENT");
-      return record;
+      return CommercialAccountAdminViewSchema.parse({
+        ...record,
+        role: "CUSTOMER",
+        email: row.email,
+        displayName: row.display_name,
+      });
     });
   }
   // Existing registered customer records only. This cannot convert a private owner into a customer.
@@ -40,7 +48,7 @@ export class CommercialAccountStore {
         "Business entitlements require a separate contract source.",
       );
     const result = await this.database.pool.query(
-      "UPDATE commercial_accounts SET record=$3,version=version+1,updated_at=now() WHERE owner_id=$1 AND version=$2",
+      "UPDATE commercial_accounts SET record=$3,version=version+1,updated_at=now() WHERE owner_id=$1 AND version=$2 AND EXISTS(SELECT 1 FROM owners WHERE id=$1 AND account_kind='CUSTOMER')",
       [ownerId, input.version, input.account],
     );
     if (result.rowCount !== 1)

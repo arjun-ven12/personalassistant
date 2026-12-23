@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const AccountRoleSchema = z.enum([
+  "PRIVATE_OWNER",
+  "COMMERCIAL_ADMIN",
+  "CUSTOMER",
+]);
+export const CommercialSignupStatusSchema = z.object({ enabled: z.boolean() }).strict();
 export const ProductPlanSchema = z.enum(["FREE", "PRO", "BUSINESS"]);
 export const ProductFeatureSchema = z.enum([
   "workspace",
@@ -193,10 +199,12 @@ export type ProductPlanConfiguration = z.infer<typeof ProductPlanConfigurationSc
 export const CommercialStatusSchema = z
   .object({
     mode: z.enum(["PRIVATE_WORKSPACE", "COMMERCIAL_ACCOUNT"]),
+    role: AccountRoleSchema,
     account: ProductAccountSchema.nullable(),
     effectiveEntitlements: ProductEntitlementsSchema.nullable().default(null),
     adminAvailable: z.boolean(),
     checkoutAvailable: z.boolean(),
+    sandboxProviderConfigured: z.boolean().default(false),
     businessEnquiryAvailable: z.boolean().default(false),
     sandboxSkus: z
       .array(z.enum(["PRO_MONTHLY", "PRO_ANNUAL", "USAGE_PACK"]))
@@ -223,6 +231,12 @@ export const SandboxCheckoutResponseSchema = z
 export const CommercialAccountConfigurationSchema = z
   .object({ version: z.number().int().positive(), account: ProductAccountSchema })
   .strict();
+export const CommercialAccountAdminViewSchema =
+  CommercialAccountConfigurationSchema.extend({
+    role: z.literal("CUSTOMER"),
+    email: z.email(),
+    displayName: z.string().min(1).max(254),
+  }).strict();
 export type CommercialAccountConfiguration = z.infer<
   typeof CommercialAccountConfigurationSchema
 >;
@@ -254,3 +268,20 @@ export const BusinessEnquiryReceiptSchema = z
   })
   .strict();
 export type BusinessEnquiryRequest = z.infer<typeof BusinessEnquiryRequestSchema>;
+
+export const PaymentProviderSchema = z.enum(["PADDLE", "POLAR"]);
+export const PaymentCustomerBindingSchema = z
+  .object({
+    ownerId: z.uuid(),
+    provider: PaymentProviderSchema,
+    environment: z.literal("SANDBOX"),
+    customerId: z.string().min(1).max(160),
+  })
+  .strict();
+export const SandboxBillingBindingRequestSchema = PaymentCustomerBindingSchema.extend({
+  provider: z.literal("PADDLE"),
+  customerId: z.string().regex(/^ctm_[a-z0-9]{26}$/),
+}).strict();
+export type SandboxBillingBindingRequest = z.infer<
+  typeof SandboxBillingBindingRequestSchema
+>;

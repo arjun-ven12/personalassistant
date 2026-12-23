@@ -1,4 +1,4 @@
-import { CommercialAccountConfigurationSchema, BusinessEnquiryRequestSchema, BusinessEnquiryReceiptSchema, type CommercialAccountConfiguration, type BusinessEnquiryRequest, CommercialStatusSchema, SandboxCheckoutRequestSchema, SandboxCheckoutResponseSchema, ProductPlanConfigurationSchema, type ProductPlanConfiguration, OnboardingProfileSchema, OnboardingUpdateSchema, type OnboardingPreferences } from "@alexa-control/shared";
+import { CommercialAccountAdminViewSchema, SandboxBillingBindingRequestSchema, PaymentCustomerBindingSchema, type SandboxBillingBindingRequest, CommercialSignupStatusSchema, CommercialAccountConfigurationSchema, BusinessEnquiryRequestSchema, BusinessEnquiryReceiptSchema, type CommercialAccountConfiguration, type BusinessEnquiryRequest, CommercialStatusSchema, SandboxCheckoutRequestSchema, SandboxCheckoutResponseSchema, ProductPlanConfigurationSchema, type ProductPlanConfiguration, OnboardingProfileSchema, OnboardingUpdateSchema, type OnboardingPreferences } from "@alexa-control/shared";
 import {
   AuditListResponseSchema,
   ApplicationListResponseSchema,
@@ -554,7 +554,7 @@ export const createApiClient = (baseUrl: string) => {
     const mutation = ["POST", "PATCH", "PUT", "DELETE"].includes(method);
     if (
       mutation &&
-      !["/api/auth/login", "/api/auth/register"].includes(path) &&
+      !["/api/auth/login", "/api/auth/register", "/api/commercial/register"].includes(path) &&
       !csrfToken
     ) {
       const csrf = await rawRequestAndValidate(
@@ -593,7 +593,8 @@ export const createApiClient = (baseUrl: string) => {
   return {
     startSandboxCheckout: (sku: "PRO_MONTHLY" | "PRO_ANNUAL" | "USAGE_PACK", requestId: string) => requestAndValidate(baseUrl, "/api/commercial/sandbox/checkout", SandboxCheckoutResponseSchema, jsonBody(SandboxCheckoutRequestSchema.parse({sku,requestId}))),
     getSandboxPortal: () => requestAndValidate(baseUrl, "/api/commercial/sandbox/portal", z.object({url:z.url()}).strict(), jsonBody({})),
-    getCommercialAccounts: () => requestAndValidate(baseUrl,"/api/commercial/admin/accounts",z.array(CommercialAccountConfigurationSchema).max(100)),
+    bindSandboxCustomer: (input: SandboxBillingBindingRequest) => requestAndValidate(baseUrl,"/api/commercial/admin/billing-binding",PaymentCustomerBindingSchema,jsonBody(SandboxBillingBindingRequestSchema.parse(input))),
+    getCommercialAccounts: () => requestAndValidate(baseUrl,"/api/commercial/admin/accounts",z.array(CommercialAccountAdminViewSchema).max(100)),
     saveCommercialAccount: (input: CommercialAccountConfiguration) => requestAndValidate(baseUrl,"/api/commercial/admin/accounts",CommercialAccountConfigurationSchema,jsonBody(CommercialAccountConfigurationSchema.parse(input),"PATCH")),
     getBusinessEnquiries: () => requestAndValidate(baseUrl,"/api/commercial/admin/enquiries",z.array(BusinessEnquiryReceiptSchema).max(100)),
     createBusinessEnquiry: (input: BusinessEnquiryRequest) => requestAndValidate(baseUrl,"/api/commercial/business-enquiries",BusinessEnquiryReceiptSchema,jsonBody(BusinessEnquiryRequestSchema.parse(input))),
@@ -856,6 +857,8 @@ export const createApiClient = (baseUrl: string) => {
       requestAndValidate(baseUrl, "/health", HealthResponseSchema),
     getAuthState: (): Promise<AuthStateResponse> =>
       requestAndValidate(baseUrl, "/api/auth/session", AuthStateResponseSchema),
+    getCommercialSignupStatus: () => requestAndValidate(baseUrl,"/api/commercial/signup-status",CommercialSignupStatusSchema),
+    registerCustomer: (input: { email: string; displayName: string; password: string }) => { csrfToken = undefined; activeCompanyId = undefined; return requestAndValidate(baseUrl,"/api/commercial/register",AuthSuccessResponseSchema,jsonBody(input)); },
     register: (input: { email: string; displayName: string; password: string }) =>
       requestAndValidate(
         baseUrl,

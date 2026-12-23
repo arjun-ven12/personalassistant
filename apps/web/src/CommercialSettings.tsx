@@ -113,6 +113,7 @@ export function CommercialSettings({ apiClient }: { apiClient: ApiClient }) {
       <article>
         <div>
           <strong>{status.data.account?.plan ?? "Private workspace"}</strong>
+          <span>{status.data.role.replaceAll("_", " ")}</span>
           <span>{status.data.account?.state ?? "Existing Athena owner account"}</span>
         </div>
         <small>
@@ -195,7 +196,12 @@ export function CommercialSettings({ apiClient }: { apiClient: ApiClient }) {
       {status.data.businessEnquiryAvailable && (
         <BusinessEnquiry apiClient={apiClient} />
       )}
-      {status.data.adminAvailable && <CommercialAccountAdmin apiClient={apiClient} />}
+      {status.data.adminAvailable && (
+        <CommercialAccountAdmin
+          apiClient={apiClient}
+          sandboxConfigured={status.data.sandboxProviderConfigured}
+        />
+      )}
       {status.data.adminAvailable && (
         <section className="commercial-admin">
           <h2>Commercial controls</h2>

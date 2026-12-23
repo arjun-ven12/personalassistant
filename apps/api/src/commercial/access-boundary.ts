@@ -19,25 +19,48 @@ const customerAccountRoutes = new Set([
 ]);
 export class CommercialAccessBoundary {
   constructor(private readonly database: PostgresDatabase) {}
-  private async isCommercial(ownerId: string) {
-    const result = await this.database.pool.query(
-      "SELECT 1 FROM commercial_accounts WHERE owner_id=$1",
+  async accountKind(ownerId: string) {
+    const result = await this.database.pool.query<{
+      account_kind: string;
+      commercial: boolean;
+    }>(
+      "SELECT o.account_kind, (c.owner_id IS NOT NULL) AS commercial FROM owners o LEFT JOIN commercial_accounts c ON c.owner_id=o.id WHERE o.id=$1",
       [ownerId],
     );
-    if (result.rowCount !== 0 && result.rowCount !== 1)
-      throw new Error("COMMERCIAL_ACCOUNT_STATE_UNKNOWN");
-    return result.rowCount === 1;
+    const row = result.rows[0];
+    if (
+      !row ||
+      !["PRIVATE_OWNER", "CUSTOMER"].includes(row.account_kind) ||
+      (row.account_kind === "CUSTOMER") !== row.commercial
+    )
+      throw new ApiSecurityError(
+        403,
+        "ACCOUNT_AUTHORITY_UNKNOWN",
+        "Account authority is unavailable.",
+      );
+    return row.account_kind === "CUSTOMER"
+      ? ("CUSTOMER" as const)
+      : ("PRIVATE_OWNER" as const);
   }
   async assertSessionRoute(
     ownerId: string,
     method: string,
     registeredRoute: string | undefined,
   ) {
-    if (customerAccountRoutes.has(`${method} ${registeredRoute ?? ""}`)) return;
-    await this.assertLegacyOwner(ownerId);
+    const kind = await this.accountKind(ownerId);
+    if (
+      kind === "PRIVATE_OWNER" ||
+      customerAccountRoutes.has(`${method} ${registeredRoute ?? ""}`)
+    )
+      return;
+    throw new ApiSecurityError(
+      403,
+      "CUSTOMER_ROUTE_DENIED",
+      "This account lacks access to the requested operation.",
+    );
   }
   async assertLegacyOwner(ownerId: string) {
-    if (await this.isCommercial(ownerId))
+    if ((await this.accountKind(ownerId)) !== "PRIVATE_OWNER")
       throw new ApiSecurityError(
         403,
         "COMMERCIAL_EXECUTION_NOT_AVAILABLE",

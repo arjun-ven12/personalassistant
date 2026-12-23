@@ -474,6 +474,7 @@ const secureReader =
 const app = await buildApi({
   ...(secureReader ? { secureReader } : {}),
   mcpLocalFixtureEnabled: environment.MCP_LOCAL_FIXTURE_ENABLED,
+  commercialSignupEnabled: environment.COMMERCIAL_SIGNUP_ENABLED,
   ...(environment.COMMERCIAL_ADMIN_OWNER_ID ? { commercialAdminOwnerId: environment.COMMERCIAL_ADMIN_OWNER_ID } : {}),
   ...(environment.NODE_ENV !== "production" && environment.PADDLE_SANDBOX_API_KEY && environment.PADDLE_SANDBOX_WEBHOOK_SECRET && environment.PADDLE_SANDBOX_CHECKOUT_ORIGIN ? { paddleSandbox: { apiKey: environment.PADDLE_SANDBOX_API_KEY, signingSecret: environment.PADDLE_SANDBOX_WEBHOOK_SECRET, checkoutOrigin: environment.PADDLE_SANDBOX_CHECKOUT_ORIGIN } } : {}),
   telemetry: createTelemetrySink(process.env.OTEL_EXPORTER_OTLP_ENDPOINT),

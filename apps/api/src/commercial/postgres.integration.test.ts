@@ -15,6 +15,8 @@ import { CommercialAccountStore } from "./accounts.js";
 import { BillingEventService } from "./billing-events.js";
 import { PaddleSandboxProvider } from "./paddle.js";
 import { createHmac } from "node:crypto";
+import { buildApi } from "../app.js";
+import { PostgresIdentityStore } from "../identity/postgres-store.js";
 import { CommercialAccessBoundary } from "./access-boundary.js";
 const url = safeTestDatabaseUrl();
 const owner = crypto.randomUUID();
@@ -50,7 +52,7 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
     });
     for (const id of [owner, other]) {
       await database.pool.query(
-        "INSERT INTO owners(id,email,password_hash,record,created_at,updated_at) VALUES($1,$2,'test-only',$3,now(),now())",
+        "INSERT INTO owners(id,email,password_hash,record,created_at,updated_at,account_kind) VALUES($1,$2,'test-only',$3,now(),now(),'CUSTOMER')",
         [id, `${id}@example.test`, { id }],
       );
       await database.pool.query(
@@ -70,6 +72,81 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
   }, 60_000);
   afterAll(async () => {
     await cleanup?.();
+  });
+  it("registers independent customers after existing accounts and denies private and administrator routes", async () => {
+    const origin = "http://localhost:5173";
+    const app = await buildApi({
+      corsOrigin: origin,
+      privateNetworkRequired: false,
+      nodeEnvironment: "test",
+      logger: false,
+      database,
+      identityStore: new PostgresIdentityStore(database.pool),
+      commercialSignupEnabled: true,
+    });
+    try {
+      expect(
+        (await app.inject({ url: "/api/commercial/signup-status" })).json(),
+      ).toEqual({ enabled: true });
+      const payload = {
+        email: "new-commercial@example.test",
+        displayName: "Customer",
+        password: "Fixture-Secure-2026!",
+      };
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/commercial/register",
+            headers: { origin },
+            payload: { ...payload, role: "PRIVATE_OWNER" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/commercial/register",
+        headers: { origin },
+        payload,
+      });
+      expect(result.statusCode).toBe(200);
+      const raw = result.headers["set-cookie"];
+      const cookie = (Array.isArray(raw) ? raw[0] : raw)?.split(";")[0] ?? "";
+      expect(
+        (
+          await app.inject({ url: "/api/commercial/status", headers: { cookie } })
+        ).json(),
+      ).toMatchObject({
+        role: "CUSTOMER",
+        availableUnits: 100,
+        mode: "COMMERCIAL_ACCOUNT",
+        adminAvailable: false,
+        account: { plan: "FREE" },
+      });
+      expect(
+        (
+          await app.inject({
+            url: "/api/commercial/admin/accounts",
+            headers: { cookie },
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await app.inject({ url: "/api/companies", headers: { cookie } })).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/commercial/register",
+            headers: { origin },
+            payload,
+          })
+        ).statusCode,
+      ).toBe(409);
+    } finally {
+      await app.close();
+    }
   });
   it("reserves concurrently without overspending, refunds unused units and isolates owners", async () => {
     const service = new CommercialUsageService(database);
@@ -148,12 +225,14 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
     expect(
       (
         await store.update({
-          ...account,
+          version: account.version,
           account: { ...account.account, state: "SUSPENDED" },
         })
       ).version,
     ).toBe(account.version + 1);
-    await expect(store.update(account)).rejects.toThrow();
+    await expect(
+      store.update({ version: account.version, account: account.account }),
+    ).rejects.toThrow();
   });
   it("deduplicates signed sandbox lifecycle notifications and ignores out-of-order subscription updates", async () => {
     const customerId = `ctm_${"a".repeat(26)}`;

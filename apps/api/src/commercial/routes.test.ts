@@ -20,6 +20,19 @@ describe("authenticated commercial routes", () => {
       nodeEnvironment: "test",
       logger: false,
     });
+    expect((await app.inject({ url: "/api/commercial/signup-status" })).json()).toEqual(
+      { enabled: false },
+    );
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/commercial/register",
+          headers: { origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(503);
     const path = "/api/commercial/onboarding";
     expect((await app.inject({ url: path })).statusCode).toBe(401);
     const owner = await app.inject({

@@ -15,6 +15,8 @@ const billingEventSchema = z
   .passthrough();
 export type BillingEvent = z.infer<typeof billingEventSchema>;
 export interface BillingProvider {
+  readonly provider: "PADDLE" | "POLAR";
+  verifyCustomer(customerId: string, expectedEmail: string): Promise<void>;
   createCheckout(
     sku: BillingSku,
     customerId: string,
@@ -27,6 +29,7 @@ export interface BillingProvider {
   verifyEvent(raw: Buffer, signature: string, now?: Date): BillingEvent;
 }
 export class PaddleSandboxProvider implements BillingProvider {
+  readonly provider = "PADDLE" as const;
   private readonly catalog: Partial<Record<BillingSku, string>>;
   private readonly trustedCheckoutOrigin: string;
   constructor(
@@ -102,6 +105,14 @@ export class PaddleSandboxProvider implements BillingProvider {
     )
       throw new Error("PADDLE_CHECKOUT_ORIGIN_INVALID");
     return { transactionId: data.id, checkoutUrl: checkout.href };
+  }
+  async verifyCustomer(customerId: string, expectedEmail: string) {
+    const id = paddleId("ctm").parse(customerId);
+    const data = z
+      .object({ id: paddleId("ctm"), email: z.email(), status: z.literal("active") })
+      .parse(await this.request(`/customers/${id}`));
+    if (data.id !== id || data.email.toLowerCase() !== expectedEmail.toLowerCase())
+      throw new Error("BILLING_CUSTOMER_MISMATCH");
   }
   async customerPortal(customerId: string) {
     const id = paddleId("ctm").parse(customerId);

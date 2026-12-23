@@ -123,6 +123,7 @@ export const ApiEnvironmentSchema = z
     FEATURE_KNOWLEDGE_GRAPH: booleanValue.default(true),
     FEATURE_AUTONOMOUS_SUGGESTIONS: booleanValue.default(false),
     AUTH_ALLOW_OWNER_BOOTSTRAP: booleanValue.default(true),
+    COMMERCIAL_SIGNUP_ENABLED: booleanValue.default(false),
     COMMERCIAL_ADMIN_OWNER_ID: z.uuid().optional(),
     PADDLE_SANDBOX_API_KEY: optionalSecret,
     PADDLE_SANDBOX_WEBHOOK_SECRET: optionalSecret,

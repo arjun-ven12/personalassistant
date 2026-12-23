@@ -9,6 +9,9 @@ import {
   evaluateModelEntitlement,
   evaluateProductEntitlement,
 } from "./entitlements.js";
+import type { PostgresDatabase } from "../persistence/database.js";
+import { CommercialEnrollmentService } from "./enrollment.js";
+import { CommercialAccessBoundary } from "./access-boundary.js";
 import { PaddleSandboxProvider } from "./paddle.js";
 
 const id = () => crypto.randomUUID();
@@ -44,6 +47,116 @@ const plan = {
   usagePriceId: null,
 };
 describe("commercial boundary", () => {
+  it("stores the customer identity, Free plan and audit in a single enrollment transaction", async () => {
+    const query = vi
+      .fn<(sql: string, values?: unknown[]) => Promise<{ rows: unknown[] }>>()
+      .mockResolvedValue({ rows: [] });
+    const transaction = vi.fn(async (_key: string, work: () => Promise<void>) =>
+      work(),
+    );
+    const service = new CommercialEnrollmentService({
+      pool: { query },
+      transaction,
+    } as unknown as PostgresDatabase);
+    const userId = await service.register(
+      {
+        email: "new-customer@example.test",
+        displayName: "Customer",
+        password: "Fixture-Strong-2026!",
+      },
+      { requestId: "fixture-enroll", ipAddress: "127.0.0.1" },
+    );
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[1]?.[0]).toContain("'CUSTOMER'");
+    expect(query.mock.calls[1]?.[1]?.[0]).toBe(userId);
+    expect(query.mock.calls[2]?.[1]?.[1]).toMatchObject({
+      ownerId: userId,
+      plan: "FREE",
+      configuration: { features: [] },
+    });
+    expect(query.mock.calls[3]?.[1]?.[4]).toBe("CUSTOMER_REGISTERED");
+  });
+  it("grants only the configured initial Free allowance", async () => {
+    const query = vi
+      .fn<(sql: string, values?: unknown[]) => Promise<{ rows: unknown[] }>>()
+      .mockResolvedValue({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ plan: "FREE", version: 1, record: plan }] });
+    const transaction = vi.fn((_key: string, work: () => Promise<void>) => work());
+    const service = new CommercialEnrollmentService({
+      pool: { query },
+      transaction,
+    } as unknown as PostgresDatabase);
+    const userId = await service.register(
+      {
+        email: "second-customer@example.test",
+        displayName: "Customer",
+        password: "Fixture-Strong-2026!",
+      },
+      { requestId: "fixture-enroll", ipAddress: "127.0.0.1" },
+    );
+    const grant = query.mock.calls.find(([sql]) =>
+      sql.includes("INSERT INTO commercial_usage_grants"),
+    );
+    expect(grant?.[1]?.[1]).toBe(userId);
+    expect(grant?.[1]?.[3]).toBe(20);
+  });
+  it("enforces durable customer role and denies inconsistent identity state", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ account_kind: "CUSTOMER", commercial: true }] });
+    const boundary = new CommercialAccessBoundary({
+      pool: { query },
+    } as unknown as PostgresDatabase);
+    await expect(
+      boundary.assertSessionRoute(id(), "GET", "/api/commercial/status"),
+    ).resolves.toBeUndefined();
+    await expect(
+      boundary.assertSessionRoute(id(), "GET", "/api/commercial/admin/accounts"),
+    ).rejects.toThrow();
+    await expect(boundary.assertLegacyOwner(id())).rejects.toThrow();
+    query.mockResolvedValue({
+      rows: [{ account_kind: "CUSTOMER", commercial: false }],
+    });
+    await expect(
+      boundary.assertSessionRoute(id(), "GET", "/api/commercial/status"),
+    ).rejects.toThrow();
+    query.mockResolvedValue({
+      rows: [{ account_kind: "PRIVATE_OWNER", commercial: false }],
+    });
+    await expect(boundary.assertLegacyOwner(id())).resolves.toBeUndefined();
+  });
+  it("verifies a sandbox payment customer against the server-owned email", async () => {
+    const customerId = `ctm_${"a".repeat(26)}`;
+    const transport = vi.fn<typeof fetch>().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              id: customerId,
+              email: "customer@example.test",
+              status: "active",
+            },
+          }),
+        ),
+      ),
+    );
+    const provider = new PaddleSandboxProvider(
+      "fixture-key",
+      "fixture-secret",
+      {},
+      "https://example.test",
+      transport,
+    );
+    await expect(
+      provider.verifyCustomer(customerId, "customer@example.test"),
+    ).resolves.toBeUndefined();
+    await expect(
+      provider.verifyCustomer(customerId, "different@example.test"),
+    ).rejects.toThrow();
+    expect(transport.mock.calls[0]?.[0]).toBe(
+      `https://sandbox-api.paddle.com/customers/${customerId}`,
+    );
+  });
   it("denies unknown, internal, expired and unconfigured product authority", () => {
     expect(evaluateProductEntitlement(undefined, "research").allowed).toBe(false);
     expect(evaluateProductEntitlement(account, "self_improvement").allowed).toBe(false);

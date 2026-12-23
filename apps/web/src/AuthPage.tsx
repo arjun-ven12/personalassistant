@@ -1,11 +1,22 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 
 import { ApiClientError, type ApiClient } from "./api.js";
 
-export const AuthPage = ({ apiClient, onRegistered }: { apiClient: ApiClient; onRegistered?: () => void }) => {
+export const AuthPage = ({
+  apiClient,
+  onRegistered,
+}: {
+  apiClient: ApiClient;
+  onRegistered?: () => void;
+}) => {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "customer" | "register">("login");
+  const signup = useQuery({
+    queryKey: ["commercial-signup-status"],
+    queryFn: apiClient.getCommercialSignupStatus,
+    retry: false,
+  });
   const [error, setError] = useState<string | null>(null);
 
   const authenticate = useMutation({
@@ -17,15 +28,24 @@ export const AuthPage = ({ apiClient, onRegistered }: { apiClient: ApiClient; on
       const password = typeof passwordValue === "string" ? passwordValue : "";
       return mode === "login"
         ? apiClient.login({ email, password })
-        : apiClient.register({
+        : (mode === "customer" ? apiClient.registerCustomer : apiClient.register)({
             email,
             password,
             displayName: typeof displayNameValue === "string" ? displayNameValue : "",
           });
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      await queryClient.cancelQueries();
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "auth-session",
+      });
+      queryClient.setQueryData(["auth-session"], {
+        authenticated: true,
+        user: result.user,
+        session: result.session,
+      });
       setError(null);
-      if (mode === "register") onRegistered?.();
+      if (mode !== "login") onRegistered?.();
       await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
     },
     onError: (reason) => {
@@ -46,21 +66,25 @@ export const AuthPage = ({ apiClient, onRegistered }: { apiClient: ApiClient; on
     <main className="auth-shell">
       <section className="auth-card" aria-labelledby="auth-heading">
         <div>
-          <p className="product-kicker">Private owner console</p>
+          <p className="product-kicker">Athena OS</p>
           <span className="product-name">Athena Control</span>
         </div>
         <div className="auth-copy">
-          <p className="eyebrow">Phase 2.1 identity boundary</p>
+          <p className="eyebrow">Account access</p>
           <h1 id="auth-heading">
-            {mode === "login" ? "Owner sign in" : "Create the initial owner"}
+            {mode === "login"
+              ? "Sign in to Athena"
+              : mode === "customer"
+                ? "Create your Athena account"
+                : "Create the initial private owner"}
           </h1>
           <p>
-            Authentication establishes identity only. Application, file, terminal,
-            browser, AI, and operating-system control remain unavailable.
+            Create a personal account or sign in. Private workspace administration
+            requires separate authority.
           </p>
         </div>
         <form onSubmit={submit}>
-          {mode === "register" ? (
+          {mode !== "login" ? (
             <label>
               Display name
               <input autoComplete="name" name="displayName" required type="text" />
@@ -74,13 +98,13 @@ export const AuthPage = ({ apiClient, onRegistered }: { apiClient: ApiClient; on
             Password
             <input
               autoComplete={mode === "login" ? "current-password" : "new-password"}
-              minLength={mode === "register" ? 12 : undefined}
+              minLength={mode !== "login" ? 12 : undefined}
               name="password"
               required
               type="password"
             />
           </label>
-          {mode === "register" ? (
+          {mode !== "login" ? (
             <p className="field-help">
               Use at least 12 characters with uppercase, lowercase, number, and symbol.
             </p>
@@ -90,29 +114,67 @@ export const AuthPage = ({ apiClient, onRegistered }: { apiClient: ApiClient; on
               {error}
             </p>
           ) : null}
-          <button disabled={authenticate.isPending} type="submit">
+          <button
+            disabled={
+              authenticate.isPending ||
+              (mode === "customer" && signup.data?.enabled !== true)
+            }
+            type="submit"
+          >
             {authenticate.isPending
               ? "Please wait…"
               : mode === "login"
                 ? "Sign in"
-                : "Create owner"}
+                : mode === "customer"
+                  ? "Create account"
+                  : "Create owner"}
           </button>
         </form>
-        <button
-          className="text-button"
-          onClick={() => {
-            setError(null);
-            setMode(mode === "login" ? "register" : "login");
-          }}
-          type="button"
-        >
-          {mode === "login"
-            ? "First run? Create the owner account"
-            : "Already registered? Sign in"}
-        </button>
+        {mode === "login" ? (
+          <>
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => {
+                setError(null);
+                setMode("customer");
+              }}
+            >
+              Create a free account
+            </button>
+            <details>
+              <summary>Private workspace setup</summary>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setMode("register");
+                }}
+              >
+                Create the initial owner account
+              </button>
+            </details>
+          </>
+        ) : (
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => {
+              setError(null);
+              setMode("login");
+            }}
+          >
+            Already registered? Sign in
+          </button>
+        )}
+        {mode === "customer" && signup.data?.enabled !== true && (
+          <p role="status">
+            Customer registration is currently unavailable on this server.
+          </p>
+        )}
         <div className="notice" role="note">
-          Sessions use an HttpOnly, SameSite=Strict cookie. Google OAuth remains
-          structure-only and makes no external request.
+          Use a trusted device and log out when you’re finished.
         </div>
       </section>
     </main>

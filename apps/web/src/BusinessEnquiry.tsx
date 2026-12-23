@@ -89,7 +89,13 @@ export function BusinessEnquiry({ apiClient }: { apiClient: ApiClient }) {
     </details>
   );
 }
-export function CommercialAccountAdmin({ apiClient }: { apiClient: ApiClient }) {
+export function CommercialAccountAdmin({
+  apiClient,
+  sandboxConfigured,
+}: {
+  apiClient: ApiClient;
+  sandboxConfigured: boolean;
+}) {
   const client = useQueryClient();
   const accounts = useQuery({
     queryKey: ["commercial-admin-accounts"],
@@ -102,6 +108,26 @@ export function CommercialAccountAdmin({ apiClient }: { apiClient: ApiClient }) 
   const [record, setRecord] = useState("");
   const [password, setPassword] = useState("");
   const [selected, setSelected] = useState("");
+  const [customerId, setCustomerId] = useState("");
+  const binding = useMutation({
+    mutationFn: async () => {
+      const challenge = await apiClient.createRecentAuthChallenge(
+        "commercial_configuration",
+      );
+      await apiClient.verifyRecentPassword({
+        challengeId: challenge.challengeId,
+        challengeToken: challenge.challengeToken,
+        password,
+      });
+      return apiClient.bindSandboxCustomer({
+        ownerId: selected,
+        provider: "PADDLE",
+        environment: "SANDBOX",
+        customerId,
+      });
+    },
+    onSettled: () => setPassword(""),
+  });
   const save = useMutation({
     mutationFn: async () => {
       const update = CommercialAccountConfigurationSchema.parse(JSON.parse(record));
@@ -128,7 +154,8 @@ export function CommercialAccountAdmin({ apiClient }: { apiClient: ApiClient }) 
       <h3>Registered commercial accounts</h3>
       <p>
         Review account-level limits, promotional and grandfathered access, feature
-        overrides and Business contracts. New customer enrollment remains closed.
+        overrides and Business contracts. Customer signup creates an independent Free
+        account.
       </p>
       {accounts.data?.length === 0 && <p>No provisioned commercial accounts.</p>}
       {accounts.error && <p role="alert">Account records could not be loaded.</p>}
@@ -138,10 +165,12 @@ export function CommercialAccountAdmin({ apiClient }: { apiClient: ApiClient }) 
           key={item.account.ownerId}
           onClick={() => {
             setSelected(item.account.ownerId);
-            setRecord(JSON.stringify(item, null, 2));
+            setRecord(
+              JSON.stringify({ version: item.version, account: item.account }, null, 2),
+            );
           }}
         >
-          {item.account.plan} · {item.account.ownerId}
+          {item.displayName} · {item.email} · {item.account.plan}
         </button>
       ))}
       {selected && (
@@ -172,6 +201,28 @@ export function CommercialAccountAdmin({ apiClient }: { apiClient: ApiClient }) 
             Save existing account configuration
           </button>
           {save.error && <p role="alert">{save.error.message}</p>}
+          {sandboxConfigured && (
+            <>
+              <label>
+                Verified Paddle sandbox customer ID
+                <input
+                  value={customerId}
+                  onChange={(event) => setCustomerId(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={!password || !customerId || binding.isPending}
+                onClick={() => binding.mutate()}
+              >
+                Verify and bind payment customer
+              </button>
+              {binding.error && <p role="alert">{binding.error.message}</p>}
+              {binding.isSuccess && (
+                <p role="status">Sandbox payment account linked.</p>
+              )}
+            </>
+          )}
         </form>
       )}
       <h3>Business enquiries</h3>

@@ -17,6 +17,8 @@ const record = <T>(row: { record: T } | undefined) =>
 export class PostgresIdentityStore implements IdentityStore {
   constructor(private readonly pool: pg.Pool) {}
 
+  usesPool(pool: pg.Pool) { return this.pool === pool; }
+
   async countUsers() {
     const result = await this.pool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM owners",
