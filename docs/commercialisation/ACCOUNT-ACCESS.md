@@ -19,3 +19,8 @@ The `PaymentProviderSchema`, `PaymentCustomerBindingSchema` and `BillingProvider
 Polar can use Athena's stable customer UUID as its external customer ID and implement the same provider interface with its own product catalog, checkout and verified lifecycle events. It has no live adapter in this change. [Paddle customer API](https://developer.paddle.com/api-reference/customers/get-customer/), [Polar external IDs](https://polar.sh/docs/integrate/external-ids), [Polar sandbox](https://polar.sh/docs/integrate/sandbox).
 
 Customer registration requires explicit server enablement and PostgreSQL; a missing database does not create an in-memory production account. Self-service email ownership verification, capability-by-capability commercial execution, recurring-credit fulfillment, live sandbox checkout reconciliation and merchant approval remain release gates. Use controlled test accounts while those gates are open. No production configuration or payment-provider account was changed by this implementation.
+
+## Verification
+
+- A disposable local PostgreSQL 16 smoke test exercised the real registration and session routes with an existing private owner. It verified the persisted Customer role and Free plan, an initial allowance of 20 configured units, a registration audit record, denied private and commercial administrator routes, and rejected duplicate registration. The test applied the commercial migrations and the identity schema they need. The full migration chain requires pgvector and was outside this smoke test.
+- The focused commercial suite passed nine checks. Seven full-schema PostgreSQL tests were skipped in the default test run. Sandbox customer matching was fixture-tested, and no live payment was attempted.
