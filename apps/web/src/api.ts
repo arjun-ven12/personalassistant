@@ -462,6 +462,11 @@ import {
   MarketingArtifactSchema,
 } from "@alexa-control/shared";
 import { z } from "zod";
+import {
+  GenerateDocumentRequestSchema,
+  GeneratedDocumentReceiptSchema,
+  type GenerateDocumentRequest,
+} from "@alexa-control/shared";
 
 export class ApiClientError extends Error {
   constructor(
@@ -591,6 +596,23 @@ export const createApiClient = (baseUrl: string) => {
   };
 
   return {
+    generateDocument: (input: GenerateDocumentRequest) => requestAndValidate(
+      baseUrl, "/api/documents/generate", GeneratedDocumentReceiptSchema,
+      jsonBody(GenerateDocumentRequestSchema.parse(input)),
+    ),
+    getGeneratedDocuments: () => requestAndValidate(
+      baseUrl, "/api/documents/generated", z.array(GeneratedDocumentReceiptSchema).max(25),
+    ),
+    async downloadGeneratedPdf(documentId: string) {
+      const id = z.string().uuid().parse(documentId);
+      const response = await fetch(`${baseUrl}/api/documents/${id}/pdf`, {
+        credentials: "include",
+        headers: activeCompanyId ? { "x-company-id": activeCompanyId } : {},
+      });
+      if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== "application/pdf")
+        throw new ApiClientError(response.status, "PDF_DOWNLOAD_FAILED", "Could not download the PDF for this company.");
+      return response.blob();
+    },
     startSandboxCheckout: (sku: "PRO_MONTHLY" | "PRO_ANNUAL" | "USAGE_PACK", requestId: string) => requestAndValidate(baseUrl, "/api/commercial/sandbox/checkout", SandboxCheckoutResponseSchema, jsonBody(SandboxCheckoutRequestSchema.parse({sku,requestId}))),
     getSandboxPortal: () => requestAndValidate(baseUrl, "/api/commercial/sandbox/portal", z.object({url:z.url()}).strict(), jsonBody({})),
     bindSandboxCustomer: (input: SandboxBillingBindingRequest) => requestAndValidate(baseUrl,"/api/commercial/admin/billing-binding",PaymentCustomerBindingSchema,jsonBody(SandboxBillingBindingRequestSchema.parse(input))),

@@ -53,6 +53,17 @@ const agent = (id = "b2b_lead_specialist", name = "B2B Lead Specialist") =>
   });
 
 describe("reusable agent catalog storage", () => {
+  it("keeps an unassigned agent department-free across projection and save", () => {
+    const store = new InMemoryAgentStore();
+    const builtin = AgentRecordSchema.parse({ ...agent(), workforce: undefined });
+    companyScope.run({ ownerId, companyId: atlasId, role: "OWNER", requestId: "builtin" }, () => {
+      store.upsertAgent(builtin);
+      expect(store.findAssignment(ownerId, builtin.id)?.departmentId).toBeNull();
+      store.upsertAgent(store.findAgent(ownerId, builtin.id)!);
+      expect(store.findAssignment(ownerId, builtin.id)?.departmentId).toBeNull();
+    });
+  });
+
   it("keeps one definition with independent Atlas and Nova assignments", () => {
     const store = new InMemoryAgentStore();
     const reusable = agent();

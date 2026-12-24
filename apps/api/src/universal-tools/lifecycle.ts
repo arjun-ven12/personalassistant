@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { UniversalTool, UniversalToolProvider, UniversalToolReview } from "@alexa-control/shared";
 
+import { GovernanceError } from "../governance/errors.js";
 import type { TrustedToolContext } from "./gateway.js";
 import type { UniversalToolGateway } from "./gateway.js";
 import type { UniversalToolStore } from "./store.js";
@@ -52,7 +53,8 @@ export class UniversalToolLifecycle {
   }
 
   async registerFinite(context: TrustedToolContext, body: unknown) {
-    if (!context.companyId || context.emergencyStopActive) throw new Error("Trusted company context required.");
+    if (!context.companyId) throw new GovernanceError(403, "COMPANY_REQUIRED", "Trusted company context required.");
+    if (context.emergencyStopActive) throw new GovernanceError(409, "EMERGENCY_STOP_ACTIVE", "Emergency stop is active.");
     const input = z.object({ providerId: z.string().regex(/^[a-z][a-z0-9_.:-]{2,119}$/), credentialReferenceId: z.string().uuid().nullable() }).strict().parse(body);
     const manifests = [...this.#manifests.values()].filter((item) => item.providerId === input.providerId);
     const sourceType = manifests[0]?.sourceType;
@@ -74,7 +76,8 @@ export class UniversalToolLifecycle {
   }
 
   async registerRemote(context: TrustedToolContext, body: unknown) {
-    if (!context.companyId || context.emergencyStopActive) throw new Error("Trusted company context required.");
+    if (!context.companyId) throw new GovernanceError(403, "COMPANY_REQUIRED", "Trusted company context required.");
+    if (context.emergencyStopActive) throw new GovernanceError(409, "EMERGENCY_STOP_ACTIVE", "Emergency stop is active.");
     const input = RemoteRegistrationSchema.parse(body);
     if ([...this.#manifests.values()].some((manifest) => manifest.providerId === input.id && manifest.sourceType && manifest.sourceType !== "MCP_REMOTE")) throw new Error("Provider ID belongs to a finite reviewed adapter.");
     const url = new URL(input.endpoint);

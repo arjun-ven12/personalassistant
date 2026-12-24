@@ -1977,6 +1977,7 @@ export const buildApi = async ({
     async (input) => {
       const execution = await executions.createNativeProviderExecution({
         ownerId: input.ownerId,
+        ...(input.deviceId ? { deviceId: input.deviceId } : {}),
         sessionId: input.sessionId,
         request: input.request,
         networkState: input.networkState,
@@ -3619,6 +3620,7 @@ export const buildApi = async ({
         : "A reviewed explanation model is currently unavailable. Your document is saved.";
     };
     context.documentChat = (ownerId, text) => documentService.chat(ownerId, text);
+    context.documentGenerate = documentService.generate.bind(documentService);
   }
   registerDocumentRoutes(app, context, documentService);
   registerAuthRoutes(app, context);

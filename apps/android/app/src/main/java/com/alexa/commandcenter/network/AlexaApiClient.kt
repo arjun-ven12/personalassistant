@@ -129,6 +129,7 @@ interface AlexaApiService {
 
 class AlexaApiClient private constructor(
   private val service: AlexaApiService,
+  private val objectiveActions: AlexaApiService,
   private val gson: Gson,
   private val activeCompanyId: AtomicReference<String?>,
 ) {
@@ -217,7 +218,7 @@ class AlexaApiClient private constructor(
   suspend fun mobileRecentAuthVerify(deviceId: String, envelope: SignedEnvelope) = call { service.mobileRecentAuthVerify(deviceId, envelope) }
   suspend fun registerBiometricKey(deviceId: String, envelope: SignedEnvelope) = call { service.registerBiometricKey(deviceId, envelope) }
   suspend fun mobileApprovalDecision(approvalId: String, deviceId: String, envelope: SignedEnvelope) = call { service.mobileApprovalDecision(approvalId, deviceId, envelope) }
-  suspend fun mobileObjectiveAction(objectiveId: String, deviceId: String, envelope: SignedEnvelope) = call { service.mobileObjectiveAction(objectiveId, deviceId, envelope) }
+  suspend fun mobileObjectiveAction(objectiveId: String, deviceId: String, envelope: SignedEnvelope) = call { objectiveActions.mobileObjectiveAction(objectiveId, deviceId, envelope) }
   suspend fun mobileObjectiveCreate(deviceId: String, envelope: SignedEnvelope) = call { service.mobileObjectiveCreate(deviceId, envelope) }
   suspend fun mobileObjectiveModify(objectiveId: String, deviceId: String, envelope: SignedEnvelope) = call { service.mobileObjectiveModify(objectiveId, deviceId, envelope) }
   suspend fun crossDeviceClient(deviceId: String, envelope: SignedEnvelope) = call { service.crossDeviceClient(deviceId, envelope) }
@@ -255,13 +256,19 @@ class AlexaApiClient private constructor(
         .callTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
+      val retrofit = Retrofit.Builder()
+        .baseUrl(config.apiBaseUrl)
+        .client(client)
+        .addConverterFactory(GsonConverterFactory.create(gson))
+        .build()
+      // Activation may provision the company's workforce before replying.
+      val objectiveClient = client.newBuilder()
+        .readTimeout(180, TimeUnit.SECONDS)
+        .callTimeout(190, TimeUnit.SECONDS)
+        .build()
       return AlexaApiClient(
-        Retrofit.Builder()
-          .baseUrl(config.apiBaseUrl)
-          .client(client)
-          .addConverterFactory(GsonConverterFactory.create(gson))
-          .build()
-          .create(AlexaApiService::class.java),
+        retrofit.create(AlexaApiService::class.java),
+        retrofit.newBuilder().client(objectiveClient).build().create(AlexaApiService::class.java),
         gson,
         activeCompanyId,
       )

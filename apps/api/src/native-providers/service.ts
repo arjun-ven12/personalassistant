@@ -226,6 +226,7 @@ export class NativeProviderRuntime {
     readonly enqueueNativeExecution:
       | ((input: {
           ownerId: string;
+          deviceId?: string;
           sessionId: string;
           request: ReturnType<typeof NativeCapabilityDispatchRequestSchema.parse>;
           networkState: NetworkVerificationState;
@@ -427,6 +428,7 @@ export class NativeProviderRuntime {
 
   async dispatch(input: {
     ownerId: string;
+    deviceId?: string;
     body: unknown;
     requestId: string;
     ipAddress: string;
@@ -543,6 +545,7 @@ export class NativeProviderRuntime {
     }
     const queued = await this.enqueueNativeExecution({
       ownerId: input.ownerId,
+      ...(input.deviceId ? { deviceId: input.deviceId } : {}),
       sessionId: input.sessionId ?? crypto.randomUUID(),
       request: parsed,
       networkState: input.networkState ?? "PRIVATE_NETWORK",

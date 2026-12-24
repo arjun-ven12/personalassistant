@@ -10,6 +10,7 @@ import {
   workflowWorkspaceTabs,
 } from "./workflowOperations.js";
 import { ContextualAskAlexa } from "./BusinessOSComponents.js";
+import { GenerateDocumentForm } from "./GeneratedDocument.js";
 
 type WorkflowTab = (typeof workflowWorkspaceTabs)[number];
 type SelectedRun = { kind: "workflow" | "graph"; id: string } | null;
@@ -316,6 +317,7 @@ export const WorkflowsPage = ({ apiClient }: { apiClient: ApiClient }) => {
 
       {tab === "overview" ? (
         <div className="workflow-view">
+          <GenerateDocumentForm apiClient={apiClient} />
           <section className="workflow-metrics" aria-label="Workflow summary">
             <article>
               <span>Active workflows</span>

@@ -31,13 +31,10 @@ export const webClientInstanceId = () => {
 };
 
 export const isCrossDeviceUtterance = (utterance: string) =>
-  /\b(?:on|to|there|that device|same device)\s+(?:(?:my|the)\s+)?(?:mac|macbook|desktop|phone|android|mobile|web|browser|website|dashboard)\b/i.test(
+  /\bon\s+(?:"[^"]+"|“[^”]+”|[^.!?]*\b(?:mac|macbook|desktop|phone|android|mobile|web|browser|website|dashboard)\b)/i.test(
     utterance,
   ) ||
-  /\b(?:show|open)\s+(?:this|current (?:screen|page))\s+(?:on|there)\b/i.test(
-    utterance,
-  ) ||
-  /\b(?:here|this device|current device)\b/i.test(utterance);
+  /\b(?:there|here|that device|same device|this device|current device)[.!?]*\s*$/i.test(utterance);
 
 export const crossDeviceCommandPath = (command: CrossDeviceCommand) => {
   const objectId = command.arguments.objectId

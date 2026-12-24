@@ -4,7 +4,7 @@ import {
   type AIInferenceRequest,
   type AIModelDescriptor,
 } from "@alexa-control/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AgentFactoryService } from "../agents/factory.js";
 import { AgentOsService } from "../agents/os-service.js";
@@ -435,6 +435,24 @@ describe("ExternalHarvestService", () => {
       context: { parentTranscriptIncluded: false },
     });
     expect(router.metrics()).toMatchObject({ total: 1, local: 1, cloud: 0 });
+  });
+
+  it("bounds the organization preview after workforce bootstrap and retains the full count", async () => {
+    const { ownerId, service, agentOs } = setup();
+    const dashboard = await agentOs.dashboard(ownerId);
+    const manager = dashboard.manifests.find((agent) => agent.id === "engineering_manager")!;
+    const specialists = Array.from({ length: 110 }, (_, index) => ({
+      ...manager,
+      id: `agent_${index}`,
+    }));
+    vi.spyOn(agentOs, "dashboard").mockResolvedValueOnce({
+      ...dashboard,
+      manifests: [...specialists, manager],
+    });
+    const summary = await service.brainSummary(ownerId);
+    expect(summary.organization).toHaveLength(100);
+    expect(summary.organization[0]?.id).toBe("engineering_manager");
+    expect(summary.nodes.find((node) => node.id === "agents")?.value).toBe("111 registered");
   });
 
   it("builds the brain summary from live Alexa-owned state", async () => {

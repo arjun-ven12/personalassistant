@@ -7,6 +7,7 @@ import {
   CrossDevicePollRequestSchema,
   RegisterCrossDeviceClientRequestSchema,
   CrossDeviceUtteranceRequestSchema,
+  NativeProviderExecutionTransportResultSchema,
   type CrossDeviceArguments,
   type CrossDeviceCapability,
   type CrossDeviceClientInstance,
@@ -47,6 +48,19 @@ const MAC_CAPABILITIES: CrossDeviceCapability[] = [
   "FOCUS_APPLICATION",
   "OPEN_URL",
 ];
+const nativeSelection = (
+  capability: CrossDeviceCommand["capability"],
+  args: CrossDeviceArguments,
+) => {
+  if (capability === "OPEN_URL")
+    return { applicationId: args.url ? "chrome" : null, capability: "open_url" } as const;
+  if (capability === "FOCUS_APPLICATION" || capability === "OPEN_APPLICATION")
+    return {
+      applicationId: args.applicationId ?? null,
+      capability: capability === "FOCUS_APPLICATION" ? "focus" : "launch",
+    } as const;
+  return { applicationId: null, capability: null };
+};
 const terminalStatuses = new Set([
   "SUCCEEDED",
   "FAILED",
@@ -103,100 +117,67 @@ const normalize = (value: string) =>
   value.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9:/._ -]+/g, " ").replace(/\s+/g, " ").trim();
 
 const targetTypeFrom = (text: string): CrossDeviceTargetType | null => {
-  if (/\b(?:mac|macbook|macbook air|desktop)\b/.test(text)) return "MAC";
-  if (/\b(?:phone|android|mobile)\b/.test(text)) return "ANDROID";
-  if (/\b(?:web|browser|website|dashboard)\b/.test(text)) return "WEB";
+  if (/^(?:mac|macbook|macbook air|desktop)$/.test(text)) return "MAC";
+  if (/^(?:phone|android|mobile)$/.test(text)) return "ANDROID";
+  if (/^(?:web|browser|website|dashboard)$/.test(text)) return "WEB";
   return null;
-};
-
-const explicitTargetName = (utterance: string) => {
-  const quoted = utterance.match(/\bon\s+["“]([^"”]{1,120})["”]\s*$/i)?.[1];
-  if (quoted) return quoted.trim();
-  const named = utterance.match(/\bon\s+([A-Za-z0-9][A-Za-z0-9 .'-]{1,120})\s*$/i)?.[1]?.trim();
-  if (!named) return null;
-  const generic = normalize(named).replace(/^(?:my|the) /, "");
-  if (["mac", "macbook", "macbook air", "desktop", "phone", "android", "mobile", "web", "browser", "website", "dashboard"].includes(generic))
-    return null;
-  return /\b(?:mac|macbook|phone|android|browser|web)\b/i.test(named) ? named : null;
 };
 
 export const parseCrossDeviceUtterance = (
   utterance: string,
   currentRoute: CrossDeviceArguments["route"] | null,
 ): ParsedAction | null => {
-  const text = normalize(utterance);
-  const targetType = targetTypeFrom(text);
-  const usesContinuity = /\b(?:there|that device|same device)\b/.test(text);
-  const currentDevice = /\b(?:here|this device|current device)\b/.test(text);
-  if (!targetType && !usesContinuity && !currentDevice && !/\bon my\b/.test(text))
-    return null;
-
-  const objectMatch = text.match(
-    /\b(?:open|show)\s+(objective|agent|workflow|approval|conversation)\s+([a-z0-9:_-]{1,160})\b/,
-  );
-  if (objectMatch) {
-    const kind = objectMatch[1];
-    const capability = `OPEN_${kind?.toUpperCase()}` as CrossDeviceCapability;
+  const text = utterance.trim().replace(/\s+/g, " ").replace(/[.!?]+$/, "").replace(/,? please$/i, "");
+  // Parse a complete request. Tool names in explanations, quotes, URLs, or
+  // device names must never turn a different request into an app launch.
+  const command = /^(?:(?:please|(?:can|could|would) you(?: please)?) )?(navigate to|switch to|go to|open|show|launch|focus) (.+?) (?:on (.+)|(there|here|that device|same device|this device|current device))$/i.exec(text);
+  if (!command) return null;
+  const [, verbText = "", subject = "", deviceName, relativeTarget] = command;
+  const verb = verbText.toLowerCase();
+  const relative = (relativeTarget ?? deviceName ?? "").toLowerCase().replace(/^the /, "");
+  const usesContinuity = /^(?:there|that device|same device)$/.test(relative);
+  const currentDevice = /^(?:here|this device|current device)$/.test(relative);
+  const targetType = deviceName ? targetTypeFrom(deviceName.toLowerCase().replace(/^(?:my|the) /, "")) : null;
+  const quotedName = deviceName?.match(/^(?:"([^"]{1,120})"|“([^”]{1,120})”)$/);
+  const namedDevice = deviceName && /^[a-z0-9][a-z0-9 .’'-]{0,119}$/i.test(deviceName) &&
+    /\b(?:mac(?: mini| studio)?|macbook(?: air| pro)?|phone|android|browser|web)$/i.test(deviceName)
+    ? deviceName : null;
+  const targetName = targetType || usesContinuity || currentDevice ? null : quotedName?.[1] ?? quotedName?.[2] ?? namedDevice;
+  if (!(targetType || usesContinuity || currentDevice || targetName)) return null;
+  const resolvedTarget = { targetType, targetName, usesContinuity, currentDevice };
+  const key = subject.toLowerCase();
+  const app = Object.hasOwn(applicationAliases, key) ? applicationAliases[key] : undefined;
+  if (app && /^(?:open|launch|focus|switch to)$/.test(verb))
     return {
-      targetType,
-      targetName: explicitTargetName(utterance),
-      capability,
-      arguments: CrossDeviceArgumentsSchema.parse({ objectId: objectMatch[2] }),
-      usesContinuity,
-      currentDevice,
-    };
-  }
-
-  const app = Object.keys(applicationAliases)
-    .sort((left, right) => right.length - left.length)
-    .find((candidate) => new RegExp(`\\b${candidate.replaceAll(" ", "\\s+")}\\b`).test(text));
-  if (app && /\b(?:open|launch|focus|switch to)\b/.test(text)) {
-    return {
+      ...resolvedTarget,
       targetType: targetType ?? "MAC",
-      targetName: explicitTargetName(utterance),
-      capability: /\b(?:focus|switch to)\b/.test(text) ? "FOCUS_APPLICATION" : "OPEN_APPLICATION",
-      arguments: CrossDeviceArgumentsSchema.parse({ applicationId: applicationAliases[app] }),
-      usesContinuity,
-      currentDevice,
+      capability: verb === "focus" || verb === "switch to" ? "FOCUS_APPLICATION" : "OPEN_APPLICATION",
+      arguments: CrossDeviceArgumentsSchema.parse({ applicationId: app }),
     };
+
+  if (/^(?:open|navigate to)$/.test(verb) && /^https:\/\/\S+$/.test(subject)) {
+    const args = CrossDeviceArgumentsSchema.safeParse({ url: subject });
+    if (args.success) return { ...resolvedTarget, capability: "OPEN_URL", arguments: args.data };
   }
 
-  const url = utterance.match(/https:\/\/[^\s]{1,2040}/i)?.[0];
-  if (url && /\b(?:open|navigate)\b/.test(text)) {
-    return {
-      targetType: targetType ?? "MAC",
-      targetName: explicitTargetName(utterance),
-      capability: "OPEN_URL",
-      arguments: CrossDeviceArgumentsSchema.parse({ url }),
-      usesContinuity,
-      currentDevice,
-    };
+  if (verb === "open" || verb === "show") {
+    const objectMatch = /^(objective|agent|workflow|approval|conversation) ([a-z0-9:_-]{1,160})$/i.exec(subject);
+    if (objectMatch)
+      return {
+        ...resolvedTarget,
+        capability: `OPEN_${objectMatch[1]?.toUpperCase()}` as CrossDeviceCapability,
+        arguments: CrossDeviceArgumentsSchema.parse({ objectId: objectMatch[2] }),
+      };
   }
-
-  const routeName = Object.keys(routeAliases).find((candidate) =>
-    new RegExp(`\\b${candidate}\\b`).test(text),
-  );
-  if (routeName && /\b(?:open|show|go to|navigate to)\b/.test(text)) {
+  const route = Object.hasOwn(routeAliases, key)
+    ? routeAliases[key]
+    : /^(?:this|(?:the )?current (?:screen|page))$/.test(key) ? currentRoute : null;
+  if (route && /^(?:open|show|go to|navigate to)$/.test(verb))
     return {
-      targetType,
-      targetName: explicitTargetName(utterance),
+      ...resolvedTarget,
       capability: targetType === "ANDROID" ? "SHOW_SCREEN" : "NAVIGATE_TO_ROUTE",
-      arguments: CrossDeviceArgumentsSchema.parse({ route: routeAliases[routeName] }),
-      usesContinuity,
-      currentDevice,
+      arguments: CrossDeviceArgumentsSchema.parse({ route }),
     };
-  }
-
-  if (/\b(?:show|open)\s+(?:this|current (?:screen|page))\b/.test(text) && currentRoute) {
-    return {
-      targetType,
-      targetName: explicitTargetName(utterance),
-      capability: targetType === "ANDROID" ? "SHOW_SCREEN" : "NAVIGATE_TO_ROUTE",
-      arguments: CrossDeviceArgumentsSchema.parse({ route: currentRoute }),
-      usesContinuity,
-      currentDevice,
-    };
-  }
   return null;
 };
 
@@ -324,16 +305,12 @@ export class CrossDeviceService {
     if ((source.trustedDeviceId ?? null) !== (input.sourceDeviceId ?? null))
       throw new ExecutionError(403, "SOURCE_DEVICE_MISMATCH", "Source trusted device does not match the client instance.");
     const duplicate = await this.store.findIdempotentCommand(input.ownerId, source.id, body.idempotencyKey);
-    if (duplicate)
-      return { handled: true, command: await this.syncCommand(duplicate), responseText: duplicate.safeMessage, clarificationTargets: [] };
-    let parsed = parseCrossDeviceUtterance(body.utterance, body.currentRoute);
+    if (duplicate) {
+      const command = await this.syncCommand(duplicate);
+      return { handled: true, command, responseText: command.safeMessage, clarificationTargets: [] };
+    }
+    const parsed = parseCrossDeviceUtterance(body.utterance, body.currentRoute);
     if (!parsed) return { handled: false, command: null, responseText: null, clarificationTargets: [] };
-    if (
-      parsed.currentDevice &&
-      source.clientType === "ANDROID" &&
-      parsed.capability === "NAVIGATE_TO_ROUTE"
-    )
-      parsed = { ...parsed, capability: "SHOW_SCREEN" };
 
     const at = this.now();
     let command = CrossDeviceCommandSchema.parse({
@@ -363,13 +340,15 @@ export class CrossDeviceService {
       expiresAt: new Date(at.getTime() + this.commandTtlMs).toISOString(),
     });
     const persisted = await this.store.createCommand(command);
-    if (persisted.id !== command.id)
+    if (persisted.id !== command.id) {
+      const current = await this.syncCommand(persisted);
       return {
         handled: true,
-        command: await this.syncCommand(persisted),
-        responseText: persisted.safeMessage,
+        command: current,
+        responseText: current.safeMessage,
         clarificationTargets: [],
       };
+    }
     command = persisted;
     await this.auditCommand("CROSS_DEVICE_COMMAND_CREATED", command, input, "Cross-device command created from a bounded deterministic request.");
     command = await this.update(command, {
@@ -397,6 +376,9 @@ export class CrossDeviceService {
       targetType: target.type,
       targetId: target.id,
       targetDisplayName: target.displayName,
+      capability: command.capability === "NAVIGATE_TO_ROUTE" && target.type === "ANDROID"
+        ? "SHOW_SCREEN"
+        : command.capability,
       status: "AUTHORIZED",
       safeMessage: `Authorized for ${target.displayName}.`,
     });
@@ -495,14 +477,14 @@ export class CrossDeviceService {
       await this.auditCommand("CROSS_DEVICE_COMMAND_DISPATCHED", updated, request, "Finite command made available to the authenticated target client.");
       return { handled: true, command: updated, responseText: updated.safeMessage, clarificationTargets: [] };
     }
-    const applicationId = command.arguments.applicationId ?? (command.arguments.url ? "chrome" : null);
-    if (!applicationId)
+    const { applicationId, capability } = nativeSelection(command.capability, command.arguments);
+    if (!applicationId || !capability)
       throw new ExecutionError(400, "CAPABILITY_UNAVAILABLE", "Mac application target is required.");
-    const capability = command.capability === "FOCUS_APPLICATION" ? "focus" : command.capability === "OPEN_URL" ? "open_url" : "launch";
     let dispatchError: unknown = null;
     try {
       await this.nativeProviders.dispatch({
         ownerId: command.ownerId,
+        deviceId: target.id,
         sessionId: request.sessionId,
         networkState: request.networkState,
         requestId: request.requestId,
@@ -522,7 +504,7 @@ export class CrossDeviceService {
       command.ownerId,
       command.id,
     );
-    if (execution) {
+    if (execution && execution.deviceId === target.id && execution.toolName === "native.provider_capability") {
       const updated = await this.update(command, {
         status: "DISPATCHED",
         executionRequestId: execution.id,
@@ -555,8 +537,7 @@ export class CrossDeviceService {
     );
     let macReady = true;
     if (MAC_CAPABILITIES.includes(parsed.capability)) {
-      const applicationId = parsed.arguments.applicationId ?? (parsed.arguments.url ? "chrome" : null);
-      const nativeCapability = parsed.capability === "FOCUS_APPLICATION" ? "focus" : parsed.capability === "OPEN_URL" ? "open_url" : "launch";
+      const { applicationId, capability: nativeCapability } = nativeSelection(parsed.capability, parsed.arguments);
       const dashboard = await this.nativeProviders.dashboard(ownerId);
       macReady = Boolean(
         applicationId &&
@@ -588,19 +569,20 @@ export class CrossDeviceService {
         capabilities: macReady ? MAC_CAPABILITIES : [],
         device,
       })),
-    ].filter((candidate) => candidate.capabilities.includes(parsed.capability));
+    ].filter((candidate) => candidate.capabilities.includes(
+      parsed.capability === "NAVIGATE_TO_ROUTE" && candidate.type === "ANDROID" ? "SHOW_SCREEN" : parsed.capability,
+    ));
     let eligible = candidates;
     if (parsed.currentDevice) {
       eligible = eligible.filter((candidate) => candidate.id === source.id);
     } else if (parsed.targetName) {
       const targetName = normalize(parsed.targetName);
-      eligible = eligible.filter((candidate) => normalize(candidate.displayName) === targetName || normalize(candidate.displayName).includes(targetName));
-    } else if (parsed.targetType) {
-      eligible = eligible.filter((candidate) => candidate.type === parsed.targetType);
-    } else if (parsed.usesContinuity && conversationId) {
-      const previous = await this.store.findConversationTarget(ownerId, conversationId);
+      eligible = eligible.filter((candidate) => targetName && normalize(candidate.displayName) === targetName);
+    } else if (parsed.usesContinuity) {
+      const previous = conversationId ? await this.store.findConversationTarget(ownerId, conversationId) : null;
       eligible = previous?.targetId ? eligible.filter((candidate) => candidate.id === previous.targetId) : [];
     }
+    if (parsed.targetType) eligible = eligible.filter((candidate) => candidate.type === parsed.targetType);
     const online = eligible
       .filter((candidate) => candidate.online)
       .sort((left, right) => left.displayName.localeCompare(right.displayName) || left.id.localeCompare(right.id));
@@ -646,8 +628,20 @@ export class CrossDeviceService {
     }
     if (!command.executionRequestId) return command;
     const execution = await this.executionStore.find(command.executionRequestId);
-    if (!execution) return this.update(command, { status: "FAILED", failureCode: "EXECUTION_FAILED", safeMessage: "The linked Mac execution is unavailable.", completedAt: now.toISOString() });
-    const status = execution.status === "CLAIMED" ? "ACKNOWLEDGED" : execution.status === "RUNNING" ? "EXECUTING" : execution.status === "SUCCEEDED" ? "SUCCEEDED" : ["FAILED", "TIMED_OUT"].includes(execution.status) ? "FAILED" : execution.status === "CANCELLED" ? "CANCELLED" : execution.status === "EXPIRED" ? "EXPIRED" : command.status;
+    if (!execution || execution.ownerId !== command.ownerId || execution.deviceId !== command.targetId ||
+        execution.actionId !== command.id || execution.toolName !== "native.provider_capability")
+      return this.update(command, { status: "FAILED", failureCode: "EXECUTION_FAILED", safeMessage: "The linked Mac execution is unavailable.", completedAt: now.toISOString() });
+    let status = execution.status === "CLAIMED" ? "ACKNOWLEDGED" : execution.status === "RUNNING" ? "EXECUTING" : ["FAILED", "TIMED_OUT"].includes(execution.status) ? "FAILED" : execution.status === "CANCELLED" ? "CANCELLED" : execution.status === "EXPIRED" ? "EXPIRED" : command.status;
+    if (execution.status === "SUCCEEDED") {
+      const receipt = await this.executionStore.getResult(execution.id);
+      const outcome = NativeProviderExecutionTransportResultSchema.safeParse(receipt?.result);
+      const { applicationId, capability } = nativeSelection(command.capability, command.arguments);
+      status = receipt?.deviceId === command.targetId && receipt.status === "SUCCEEDED" &&
+        outcome.success && outcome.data.status === "verified" && outcome.data.verified &&
+        outcome.data.errorCode === null && outcome.data.applicationId === applicationId &&
+        outcome.data.providerId === `provider.${applicationId}` && outcome.data.capability === capability
+        ? "SUCCEEDED" : "FAILED";
+    }
     if (status === command.status) return command;
     return this.update(command, {
       status,

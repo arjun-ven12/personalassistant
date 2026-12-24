@@ -65,6 +65,34 @@ export const DocumentUploadSchema = z
       .regex(/^[A-Za-z0-9+/]+={0,2}$/),
   })
   .strict();
+export const GenerateDocumentRequestSchema = z
+  .object({
+    idempotencyKey: z.string().uuid(),
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[^\p{C}\p{Zl}\p{Zp}]+$/u),
+    body: z
+      .string()
+      .trim()
+      .min(1)
+      .max(5000)
+      .regex(/^(?:[^\p{C}]|\n|\r|\t)+$/u),
+  })
+  .strict();
+export const GeneratedDocumentReceiptSchema = z
+  .object({
+    documentId: z.string().uuid(),
+    title: z.string().min(1).max(120),
+    format: z.literal("PDF"),
+  })
+  .strict();
+export type GenerateDocumentRequest = z.infer<typeof GenerateDocumentRequestSchema>;
+export type GeneratedDocumentReceipt = z.infer<typeof GeneratedDocumentReceiptSchema>;
+export const isGeneratePdfUtterance = (text: string) =>
+  /^create (?:a )?pdf\b/i.test(text);
 export const DocumentEditSchema = z
   .object({
     title: z.string().trim().min(1).max(160).optional(),
@@ -147,7 +175,11 @@ export const DocumentRecordSchema = z
     ownerId: z.string().uuid(),
     companyId: z.string().uuid(),
     idempotencyKey: z.string().uuid(),
-    sourceType: z.enum(["CAMERA", "IMPORT"]),
+    sourceType: z.enum(["CAMERA", "IMPORT", "GENERATED"]),
+    generationDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     title: z.string().max(160),
     documentType: z.enum(["UNKNOWN", "STUDY", "NOTE", "RECEIPT", "SENSITIVE"]),
     collection: z.enum(["Scans", "Study", "Projects", "Receipts", "Notes", "Other"]),
@@ -157,7 +189,7 @@ export const DocumentRecordSchema = z
     stage: DocumentStageSchema,
     pdf: z.string().uuid().nullable().optional(),
     pdfError: z.string().max(80).nullable().optional(),
-    pages: z.array(DocumentPageSchema).min(1).max(5),
+    pages: z.array(DocumentPageSchema).max(5),
     memoryStatus: z.enum([
       "OFF",
       "SUGGESTED",
@@ -176,7 +208,16 @@ export const DocumentRecordSchema = z
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   })
-  .strict();
+  .strict()
+  .refine((d) =>
+    d.sourceType === "GENERATED"
+      ? d.pages.length === 0 &&
+        Boolean(d.generationDigest) &&
+        Boolean(d.pdf) &&
+        d.neverMemory &&
+        ["COMPLETE", "ARCHIVED"].includes(d.stage)
+      : d.pages.length > 0 && d.generationDigest === undefined,
+  );
 export const DocumentGrantSchema = z
   .object({
     documentId: z.string().uuid(),

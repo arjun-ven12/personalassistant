@@ -6,6 +6,7 @@ import {
   DocumentEditSchema,
   DocumentSettingsSchema,
   DocumentUploadSchema,
+  GeneratedDocumentReceiptSchema,
 } from "@alexa-control/shared";
 import type { ApiRouteContext } from "./context.js";
 import type { DocumentService } from "../documents/service.js";
@@ -13,6 +14,45 @@ import { installCompanyRouteGuard } from "./company-guard.js";
 import type { TrustedToolContext } from "../universal-tools/gateway.js";
 const Params = z.object({ id: z.string().uuid() }).strict();
 const PageParams = Params.extend({ page: z.coerce.number().int().min(1).max(5) });
+export async function authorizeDocumentGeneration(
+  context: ApiRouteContext,
+  r: FastifyRequest,
+) {
+  const company = context.companyContext.get(r);
+  const ownerId = context.security.getIdentity(r).user.id;
+  let denial: { statusCode: number; code: string; message: string } | undefined;
+  if (
+    ownerId !== company.ownerId ||
+    company.role !== "OWNER" ||
+    !context.security.permitsTransportNetwork(context.security.getNetworkState(r))
+  ) {
+    denial = {
+      statusCode: 403,
+      code: "DOCUMENT_GENERATION_DENIED",
+      message: "Document generation is not authorized.",
+    };
+  } else if (await context.emergencyStopActive()) {
+    denial = {
+      statusCode: 409,
+      code: "EMERGENCY_STOP_ACTIVE",
+      message: "Document generation is paused by the emergency stop.",
+    };
+  }
+  if (denial) {
+    await context.governanceAudit({
+      ownerId,
+      companyId: ownerId === company.ownerId ? company.companyId : null,
+      eventType: "DOCUMENT_UPDATED",
+      outcome: "DENIED",
+      reason: denial.message,
+      metadata: { code: denial.code },
+      requestId: r.id,
+      ipAddress: r.ip,
+    });
+    throw Object.assign(Error(denial.message), denial);
+  }
+  return { ownerId: company.ownerId, companyId: company.companyId };
+}
 export function registerDocumentRoutes(
   app: FastifyInstance,
   context: ApiRouteContext,
@@ -74,6 +114,7 @@ export function registerDocumentRoutes(
           const d = await runtime().store.get(scope(r), ref.id);
           if (
             d &&
+            d.sourceType !== "GENERATED" &&
             d.stage !== "ARCHIVED" &&
             (!q.collection || d.collection === q.collection) &&
             !records.some((r) => r.id === d.id)
@@ -132,6 +173,38 @@ export function registerDocumentRoutes(
   app.post("/api/documents", { preHandler: mutate }, (r) =>
     runtime().create(scope(r), DocumentCreateSchema.parse(r.body)),
   );
+  app.post(
+    "/api/documents/generate",
+    {
+      preHandler: mutate,
+      bodyLimit: 32_768,
+      config: { rateLimit: { max: 12, timeWindow: "1 minute" } },
+    },
+    async (r) => {
+      const trustedScope = await authorizeDocumentGeneration(context, r);
+      return runtime().generate(
+        trustedScope,
+        r.body,
+        async () => {
+          await authorizeDocumentGeneration(context, r);
+        },
+        { requestId: r.id, ipAddress: r.ip },
+      );
+    },
+  );
+  app.get("/api/documents/generated", { preHandler: read }, async (r) => {
+    const records = await runtime().store.listGenerated(scope(r));
+    return z
+      .array(GeneratedDocumentReceiptSchema)
+      .max(25)
+      .parse(
+        records.map((d) => ({
+          documentId: d.id,
+          title: d.title,
+          format: "PDF",
+        })),
+      );
+  });
   app.get("/api/documents/:id", { preHandler: read }, (r) =>
     runtime().require(scope(r), Params.parse(r.params).id),
   );
@@ -145,7 +218,11 @@ export function registerDocumentRoutes(
       if (d.stage === "ARCHIVED")
         throw Object.assign(Error("Archived document"), { statusCode: 409 });
       Object.assign(d, edit);
-      if ((edit.title || edit.tags) && d.stage === "COMPLETE") {
+      if (
+        (edit.title || edit.tags) &&
+        d.stage === "COMPLETE" &&
+        d.sourceType !== "GENERATED"
+      ) {
         try {
           const { searchableDocumentPdf } = await import("../documents/pdf.js");
           const images = await Promise.all(

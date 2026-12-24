@@ -75,7 +75,9 @@ export const assignmentFromAgent = (
     companyId,
     agentDefinitionId: agent.id,
     organizationId: workforce?.organizationId ?? companyId,
-    departmentId: workforce?.departmentId ?? companyId,
+    // The legacy AgentRecord projection uses the company ID for unassigned agents.
+    // Only an actual department may be persisted as a department reference.
+    departmentId: workforce && workforce.departmentId !== companyId ? workforce.departmentId : null,
     managerAssignmentId: workforce?.managerAgentId
       ? stableAssignmentId(agent.ownerId, companyId, workforce.managerAgentId)
       : null,

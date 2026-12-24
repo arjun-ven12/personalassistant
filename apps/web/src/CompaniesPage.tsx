@@ -152,6 +152,9 @@ export const CompaniesPage = ({
         <div>
           <p className="eyebrow">Tenant management</p>
           <h1 id="companies-heading">Companies</h1>
+          <button type="button" className="phone-add-company" onClick={() => {
+            document.getElementById("new-company-name")?.focus();
+          }}>New company</button>
         </div>
         <form
           className="company-limit"
@@ -841,6 +844,7 @@ export const CompaniesPage = ({
           Name
           <input
             maxLength={160}
+            id="new-company-name"
             onChange={(event) => setName(event.target.value)}
             required
             value={name}

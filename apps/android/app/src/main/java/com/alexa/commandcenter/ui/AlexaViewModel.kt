@@ -73,6 +73,7 @@ data class AlexaUiState(
   val crossDeviceResponse: String? = null,
   val lastUpdatedAt: Long? = null,
   val device: DeviceRegistration? = null,
+  val objectiveInFlight: String? = null,
   val error: String? = null,
   val engineering: EngineeringSnapshot? = null,
   val engineeringBuild: EngineeringBuild? = null,
@@ -453,7 +454,24 @@ class AlexaViewModel(
 
   fun transitionObjective(objectiveId: String, action: String) = viewModelScope.launch {
     if (mutableState.value.connection != ConnectionState.ONLINE) return@launch showOfflineActionError()
-    repository.transitionObjective(objectiveId, action).fold(onSuccess = { refresh() }, onFailure = ::showFailure)
+    val current = mutableState.value
+    if (current.objectiveInFlight != null) return@launch
+    val company = current.companies?.currentCompany?.id ?: return@launch
+    mutableState.value = current.copy(objectiveInFlight = objectiveId, error = null)
+    try {
+      repository.transitionObjective(objectiveId, action).fold(
+        onSuccess = { dashboard ->
+          val latest = mutableState.value
+          if (company == latest.companies?.currentCompany?.id) {
+            mutableState.value = latest.copy(commandCenter = latest.commandCenter?.copy(objectives = dashboard))
+            refresh()
+          }
+        },
+        onFailure = ::showFailure,
+      )
+    } finally {
+      mutableState.value = mutableState.value.copy(objectiveInFlight = null)
+    }
   }
 
   fun modifyObjective(objectiveId: String, budgetCredits: Int?, priority: String?) = viewModelScope.launch {
@@ -799,32 +817,33 @@ class AlexaViewModel(
     }
     viewModelScope.launch {
       if (CrossDeviceRouting.isTargetedUtterance(transcript)) {
-        repository.routeCrossDeviceUtterance(transcript, mutableState.value.selectedConversationId).fold(
-          onSuccess = { response ->
-            val message = response.responseText ?: "The cross-device request was recorded."
-            mutableState.value = mutableState.value.copy(
-              crossDeviceResponse = message,
-              voiceState = MobileVoiceState.IDLE,
-              voiceError = null,
-            )
-            if (mutableState.value.ttsEnabled) speak(message)
-            response.command?.takeUnless { it.status in setOf("SUCCEEDED", "FAILED", "REJECTED", "EXPIRED", "CANCELLED", "TARGET_OFFLINE") }?.let { command ->
-              viewModelScope.launch {
-                repeat(30) {
-                  delay(2_000)
-                  val current = repository.crossDeviceCommandStatus(command.id).getOrNull() ?: return@repeat
-                  if (current.status in setOf("SUCCEEDED", "FAILED", "REJECTED", "EXPIRED", "CANCELLED", "TARGET_OFFLINE")) {
-                    mutableState.value = mutableState.value.copy(crossDeviceResponse = current.safeMessage)
-                    if (mutableState.value.ttsEnabled) speak(current.safeMessage)
-                    return@launch
-                  }
+        val response = repository.routeCrossDeviceUtterance(transcript, mutableState.value.selectedConversationId).getOrElse {
+          showFailure(it)
+          return@launch
+        }
+        if (response.handled) {
+          val message = response.responseText ?: "The cross-device request was recorded."
+          mutableState.value = mutableState.value.copy(
+            crossDeviceResponse = message,
+            voiceState = MobileVoiceState.IDLE,
+            voiceError = null,
+          )
+          if (mutableState.value.ttsEnabled) speak(message)
+          response.command?.takeUnless { it.status in setOf("SUCCEEDED", "FAILED", "REJECTED", "EXPIRED", "CANCELLED", "TARGET_OFFLINE") }?.let { command ->
+            viewModelScope.launch {
+              repeat(30) {
+                delay(2_000)
+                val current = repository.crossDeviceCommandStatus(command.id).getOrNull() ?: return@repeat
+                if (current.status in setOf("SUCCEEDED", "FAILED", "REJECTED", "EXPIRED", "CANCELLED", "TARGET_OFFLINE")) {
+                  mutableState.value = mutableState.value.copy(crossDeviceResponse = current.safeMessage)
+                  if (mutableState.value.ttsEnabled) speak(current.safeMessage)
+                  return@launch
                 }
               }
             }
-          },
-          onFailure = ::showFailure,
-        )
-        return@launch
+          }
+          return@launch
+        }
       }
       var voiceSessionId = mutableState.value.activeVoiceSessionId
       if (voiceSessionId == null) {

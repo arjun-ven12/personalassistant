@@ -13,16 +13,18 @@ const webClientId = "44444444-4444-4444-8444-444444444444";
 
 const createService = () => {
   let current = new Date("2026-08-30T00:00:00.000Z");
+  const dashboard = vi.fn();
   const service = new CrossDeviceService(
     new InMemoryCrossDeviceStore(),
     new InMemoryIdentityStore(),
-    { dashboard: vi.fn() } as unknown as NativeProviderRuntime,
+    { dashboard } as unknown as NativeProviderRuntime,
     new InMemoryExecutionStore(),
     vi.fn(),
     () => current,
   );
   return {
     service,
+    dashboard,
     advance: (ms: number) => {
       current = new Date(current.getTime() + ms);
     },
@@ -62,7 +64,7 @@ const registerWeb = (service: CrossDeviceService, id = webClientId, displayName 
     },
   });
 
-const route = (service: CrossDeviceService, idempotencyKey = crypto.randomUUID()) =>
+const route = (service: CrossDeviceService, idempotencyKey = crypto.randomUUID(), utterance = "Open approvals on web") =>
   service.routeUtterance({
     ownerId,
     sessionId: androidDeviceId,
@@ -71,7 +73,7 @@ const route = (service: CrossDeviceService, idempotencyKey = crypto.randomUUID()
     ipAddress: "127.0.0.1",
     networkState: "PRIVATE_NETWORK",
     body: {
-      utterance: "Open approvals on web",
+      utterance,
       clientInstanceId: androidClientId,
       clientType: "ANDROID",
       conversationId: null,
@@ -231,6 +233,23 @@ describe("CrossDeviceService", () => {
     expect(result.clarificationTargets).toEqual(["Home Web", "Office Web"]);
   });
 
+  it("leaves work that only mentions an application to conversation", async () => {
+    const { dashboard, service } = createService();
+    await registerAndroid(service);
+    const result = await route(service, crypto.randomUUID(), "Explain how to open a design in Figma on my Mac");
+    expect(result).toMatchObject({ handled: false, command: null });
+    expect(await service.store.listSourceCommands(ownerId, androidClientId, 10)).toEqual([]);
+    expect(dashboard).not.toHaveBeenCalled();
+  });
+
+  it("requires an established target for a continuity request", async () => {
+    const { service } = createService();
+    await registerAndroid(service);
+    await registerWeb(service);
+    const result = await route(service, crypto.randomUUID(), "Open approvals there");
+    expect(result.command).toMatchObject({ status: "REJECTED", failureCode: "TARGET_NOT_FOUND" });
+  });
+
   it("reports offline without creating a target delivery", async () => {
     const { service, advance } = createService();
     await registerAndroid(service);
@@ -256,7 +275,11 @@ describe("CrossDeviceService", () => {
     ).rejects.toMatchObject({ statusCode: 404 });
   });
 
-  it("keeps a Mac command dispatched when execution was queued before a provider response error", async () => {
+  it.each([
+    { verified: true, resultApplication: "figma", expected: "SUCCEEDED" },
+    { verified: false, resultApplication: "figma", expected: "FAILED" },
+    { verified: true, resultApplication: "chrome", expected: "FAILED" },
+  ])("checks the signed Figma outcome before reporting $expected ($verified, $resultApplication)", async ({ verified, resultApplication, expected }) => {
     const identity = new InMemoryIdentityStore();
     const macDeviceId = "77777777-7777-4777-8777-777777777777";
     const executionRequestId = "88888888-8888-4888-8888-888888888888";
@@ -283,20 +306,47 @@ describe("CrossDeviceService", () => {
       capabilities: [],
       metadata: {},
     });
+    const dispatch = vi.fn<NativeProviderRuntime["dispatch"]>().mockRejectedValue(new Error("Dashboard response failed after queueing"));
     const nativeProviders = {
       dashboard: vi.fn().mockResolvedValue({
-        nativeProviders: [{ id: "provider.chrome", status: "healthy" }],
+        nativeProviders: [{ id: "provider.figma", status: "healthy" }],
         providerCapabilities: [
-          { providerId: "provider.chrome", capability: "launch", enabled: true },
+          { providerId: "provider.figma", capability: "launch", enabled: true },
         ],
       }),
-      dispatch: vi.fn().mockRejectedValue(new Error("Dashboard response failed")),
+      dispatch,
     } as unknown as NativeProviderRuntime;
+    const execution = { id: executionRequestId, ownerId, deviceId: macDeviceId, toolName: "native.provider_capability" };
+    const findExecution = vi.fn();
     const executionStore = {
       findByActionId: vi.fn().mockImplementation((_ownerId: string, actionId: string) => ({
-        id: executionRequestId,
+        ...execution,
         actionId,
       })),
+      find: findExecution,
+      getResult: vi.fn().mockResolvedValue({
+        status: "SUCCEEDED",
+        deviceId: macDeviceId,
+        result: {
+          providerId: `provider.${resultApplication}`,
+          applicationId: resultApplication,
+          capability: "launch",
+          status: verified ? "verified" : "failed",
+          verified,
+          verificationSummary: "Bounded provider verification.",
+          resultSummary: "Bounded provider result.",
+          errorCode: null,
+          latencyMs: 10,
+          completedAt: now.toISOString(),
+          nativeBridgeUsed: false,
+          arbitraryExecutionAvailable: false,
+          arbitraryAppleScriptAvailable: false,
+          arbitraryShellAvailable: false,
+          coordinateClickingAvailable: false,
+          keyboardReplayAvailable: false,
+          unrestrictedAccessibilityAvailable: false,
+        },
+      }),
     } as unknown as ExecutionStore;
     const service = new CrossDeviceService(
       new InMemoryCrossDeviceStore(),
@@ -316,7 +366,7 @@ describe("CrossDeviceService", () => {
       ipAddress: "127.0.0.1",
       networkState: "UNKNOWN",
       body: {
-        utterance: "Open Chrome on my Mac",
+        utterance: "Open Figma on Owner Mac",
         clientInstanceId: androidClientId,
         clientType: "ANDROID",
         conversationId: null,
@@ -331,6 +381,13 @@ describe("CrossDeviceService", () => {
       targetId: macDeviceId,
     });
     expect(result.responseText).toContain("waiting for the trusted Mac Agent");
+    expect(dispatch.mock.calls).toMatchObject([[{
+      deviceId: macDeviceId,
+      body: { providerId: "provider.figma", applicationId: "figma", capability: "launch" },
+    }]]);
+    const actionId = result.command!.id;
+    findExecution.mockResolvedValue({ ...execution, actionId, status: "SUCCEEDED" });
+    expect(await service.status(ownerId, actionId)).toMatchObject({ status: expected });
   });
 });
 
@@ -357,5 +414,30 @@ describe("parseCrossDeviceUtterance", () => {
       capability: "NAVIGATE_TO_ROUTE",
       arguments: { route: "/approvals" },
     });
+  });
+
+  it("resolves the action object independently of a named device and URL", () => {
+    expect(parseCrossDeviceUtterance('Could you focus Figma on "Design Desk", please?', null)).toMatchObject({
+      targetName: "Design Desk", capability: "FOCUS_APPLICATION", arguments: { applicationId: "figma" },
+    });
+    expect(parseCrossDeviceUtterance('Open approvals on "Figma Review Web"', null)).toMatchObject({
+      capability: "NAVIGATE_TO_ROUTE", arguments: { route: "/approvals" },
+    });
+    expect(parseCrossDeviceUtterance("Open https://www.figma.com/design/project on my Mac", null)).toMatchObject({
+      capability: "OPEN_URL", arguments: { url: "https://www.figma.com/design/project" },
+    });
+  });
+
+  it.each([
+    "Open Figma and Chrome on my Mac",
+    "Don't open Figma on my Mac",
+    "How do I open Figma on my Mac?",
+    '"Open Figma on my Mac"',
+    "Open a ticket about Figma on my Mac",
+    "Open Figma's recent files on my Mac",
+    "Open Figma here when I get home",
+    "Open Figma on my Mac when I get home",
+  ])("does not infer an executable command from %s", (utterance) => {
+    expect(parseCrossDeviceUtterance(utterance, null)).toBeNull();
   });
 });

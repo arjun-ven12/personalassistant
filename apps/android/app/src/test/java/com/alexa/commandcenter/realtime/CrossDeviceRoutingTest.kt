@@ -10,6 +10,9 @@ class CrossDeviceRoutingTest {
     assertTrue(CrossDeviceRouting.isTargetedUtterance("Show this on my phone"))
     assertTrue(CrossDeviceRouting.isTargetedUtterance("Open approvals on the web"))
     assertTrue(CrossDeviceRouting.isTargetedUtterance("Open approvals here"))
+    assertTrue(CrossDeviceRouting.isTargetedUtterance("Open Figma on Arjun's MacBook Air"))
+    assertTrue(CrossDeviceRouting.isTargetedUtterance("Focus Figma on \"Design Desk\""))
+    assertTrue(CrossDeviceRouting.isTargetedUtterance("Open Figma there"))
   }
 
   @Test fun leavesOrdinaryAndUnsafeCommandsToCanonicalConversationRouting() {

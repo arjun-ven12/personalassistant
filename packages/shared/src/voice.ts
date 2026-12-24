@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { SubmitCommandResponseSchema } from "./intent.js";
+import { GeneratedDocumentReceiptSchema } from "./documents.js";
 import {
   ActiveConversationContextSchema,
   AlexaConversationClassificationSchema,
@@ -767,6 +768,7 @@ export const CreateConversationBookmarkRequestSchema = z
 
 export const VoiceTranscriptResponseSchema = z
   .object({
+    generatedDocument: GeneratedDocumentReceiptSchema.optional(),
     dashboard: VoiceDashboardResponseSchema,
     conversation: ConversationHistoryRecordSchema,
     commandResponse: SubmitCommandResponseSchema.nullable(),

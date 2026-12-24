@@ -179,10 +179,17 @@ replaced with approved production brand artwork before public distribution.
 3. Enable Launch at Login, log out/in, and confirm the app starts without a terminal.
 4. Close the status window and confirm the menu-bar agent remains running.
 5. Verify permission states and fixed System Settings links.
-6. Execute existing governed Chrome/Figma launch, focus, and allowed URL capabilities.
+6. Execute governed Chrome launch, focus, and allowed URL capabilities, and Figma launch and focus.
 7. Disconnect/reconnect Wi-Fi and test sleep/wake recovery.
 8. Revoke the device and confirm execution stops until explicit re-pairing.
 9. Quit from the menu and confirm backend presence expires to offline.
 
-Wake-on-LAN, cross-device routing, raw remote control, generic shell,
+A direct cross-device request such as “Open Figma on my Mac” can use the
+registered Figma launch capability. The router requires one eligible target,
+binds the dispatch to that Mac, and waits for its verified signed result.
+Requests such as “How do I open a Figma project on my Mac?” continue through
+conversation. Figma design-file inspection and editing require additional
+reviewed capabilities.
+
+Wake-on-LAN, raw remote control, generic shell,
 AppleScript, mouse/keyboard replay, OCR, and screen streaming are not included.

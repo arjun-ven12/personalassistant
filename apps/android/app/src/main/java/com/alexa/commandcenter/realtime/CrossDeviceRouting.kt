@@ -2,13 +2,12 @@ package com.alexa.commandcenter.realtime
 
 object CrossDeviceRouting {
   private val explicitTarget = Regex(
-    "(?i)\\b(on|to|there|that device|same device)\\s+((my|the)\\s+)?(mac|macbook|desktop|phone|android|mobile|web|browser|website|dashboard)\\b",
+    """(?i)\bon\s+(?:"[^"]+"|“[^”]+”|[^.!?]*\b(?:mac|macbook|desktop|phone|android|mobile|web|browser|website|dashboard)\b)""",
   )
-  private val currentView = Regex(
-    "(?i)\\b(show|open)\\s+(this|current (screen|page))\\s+(on|there)\\b",
+  private val relativeTarget = Regex(
+    """(?i)\b(?:there|here|that device|same device|this device|current device)[.!?]*\s*$""",
   )
 
   fun isTargetedUtterance(value: String): Boolean =
-    explicitTarget.containsMatchIn(value) || currentView.containsMatchIn(value) ||
-      Regex("(?i)\\b(here|this device|current device)\\b").containsMatchIn(value)
+    explicitTarget.containsMatchIn(value) || relativeTarget.containsMatchIn(value)
 }

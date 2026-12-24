@@ -89,6 +89,9 @@ export const VoicePage = ({ apiClient }: { apiClient: ApiClient }) => {
           <button disabled={!runtime.active && !runtime.paused} onClick={runtime.stop}>
             <CircleStop size={15} /> Stop
           </button>
+          <button className="phone-silence" onClick={runtime.stopSpeaking}>
+            <Volume2 size={15} /> Stop speaking
+          </button>
         </div>
       </div>
 
@@ -121,8 +124,11 @@ export const VoicePage = ({ apiClient }: { apiClient: ApiClient }) => {
 
       <div className="voice-lab-layout">
         <section className="glass-panel">
-          <p className="eyebrow">Manual transcript test</p>
-          <h3>Route a transcript through the same voice path</h3>
+          <p className="eyebrow">Ask Athena</p>
+          <h3>Type a voice command</h3>
+          <div className="phone-reply" role="status">
+            {manualMutation.isPending ? "Working…" : runtime.runtimeError ?? runtime.frame.message}
+          </div>
           <form
             className="voice-form"
             onSubmit={(event) => {
@@ -133,17 +139,17 @@ export const VoicePage = ({ apiClient }: { apiClient: ApiClient }) => {
             }}
           >
             <input
+              aria-label="Voice command"
               value={manualTranscript}
               onChange={(event) => setManualTranscript(event.target.value)}
               placeholder='Try: "open command center"'
             />
-            <button disabled={manualMutation.isPending} type="submit">
+            <button disabled={manualMutation.isPending || !manualTranscript.trim()} type="submit">
               <Bot size={14} /> Submit as voice
             </button>
           </form>
           <p>
-            This test sends transcript metadata only. It does not upload microphone
-            audio.
+            Typed requests follow the same permissions as voice.
           </p>
         </section>
 

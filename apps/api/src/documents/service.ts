@@ -3,6 +3,8 @@ import {
   DocumentCreateSchema,
   DocumentRecordSchema,
   DocumentMemoriesSchema,
+  GenerateDocumentRequestSchema,
+  GeneratedDocumentReceiptSchema,
   type DocumentRecord,
   type DocumentScope,
 } from "@alexa-control/shared";
@@ -18,6 +20,7 @@ import type { PrivateDocumentAssets } from "./assets.js";
 import { validateDocumentImage } from "./providers.js";
 import { searchableDocumentPdf } from "./pdf.js";
 import { sensitiveDocument } from "./privacy.js";
+import { renderGeneratedPdf } from "./generated-pdf.js";
 export const sha = (bytes: Buffer | string) =>
   createHash("sha256").update(bytes).digest("hex");
 const deny = (code: string, statusCode = 409) =>
@@ -57,6 +60,8 @@ export class DocumentService {
     const companyId = companyScope.companyId(ownerId);
     if (!companyId) throw deny("DOCUMENT_SCOPE_DENIED", 403);
     const d = await this.require({ ownerId, companyId }, match[1]!);
+    if (d.sourceType === "GENERATED")
+      return "This PDF was created in Athena. Open Workflows to download it.";
     const raw = d.pages.map((p) => `Page ${p.number}: ${p.ocr?.text ?? ""}`).join("\n");
     if (d.sensitive || sensitiveDocument(raw))
       return "This document is private or sensitive. Open Documents to review it; it was not sent to a model.";
@@ -90,35 +95,96 @@ export class DocumentService {
       throw deny("DOCUMENT_NOT_FOUND", 404);
     return d;
   }
+  async generate(
+    s: DocumentScope,
+    raw: unknown,
+    authorized: () => Promise<void>,
+    request: { requestId: string; ipAddress: string },
+  ) {
+    const input = GenerateDocumentRequestSchema.parse(raw);
+    const { title, body, idempotencyKey } = input;
+    if (sensitiveDocument(`${title}\n${body}`))
+      throw deny("DOCUMENT_GENERATION_SENSITIVE_CONTENT", 403);
+    const digest = sha(JSON.stringify([title, body]));
+    const doc = await this.store.database.transaction(
+      `document-create:${s.ownerId}:${s.companyId}`,
+      async () => {
+        await authorized();
+        const existing = await this.store.findByIdempotencyKey(s, idempotencyKey);
+        if (existing) {
+          if (existing.generationDigest !== digest || existing.stage !== "COMPLETE")
+            throw deny("DOCUMENT_IDEMPOTENCY_CONFLICT");
+          return existing;
+        }
+        await this.store.requireCapacity(s);
+        const bytes = await renderGeneratedPdf(input);
+        await authorized();
+        const id = crypto.randomUUID();
+        const pdf = await this.assets.put(s, bytes, "pdf");
+        const at = new Date().toISOString();
+        return this.store.create(
+          DocumentRecordSchema.parse({
+            ...s,
+            id,
+            idempotencyKey,
+            generationDigest: digest,
+            sourceType: "GENERATED",
+            title,
+            documentType: "NOTE",
+            collection: "Notes",
+            tags: [],
+            summary: "",
+            stage: "COMPLETE",
+            pages: [],
+            pdf,
+            memoryStatus: "OFF",
+            neverMemory: true,
+            sensitive: false,
+            version: 1,
+            attempt: 0,
+            leaseUntil: null,
+            errorCode: null,
+            createdAt: at,
+            updatedAt: at,
+          }),
+        );
+      },
+    );
+    await this.audit({
+      ...s,
+      ...request,
+      eventType: "DOCUMENT_UPDATED",
+      outcome: "SUCCESS",
+      reason: "Generated PDF ready for download.",
+      metadata: { documentId: doc.id },
+    });
+    return GeneratedDocumentReceiptSchema.parse({
+      documentId: doc.id,
+      title: doc.title,
+      format: "PDF",
+    });
+  }
   async create(s: DocumentScope, raw: unknown) {
     return this.store.database.transaction(
       `document-create:${s.ownerId}:${s.companyId}`,
       async () => {
         const input = DocumentCreateSchema.parse(raw),
           at = new Date().toISOString();
-        const existing = await this.store.database.pool.query<{ record: unknown }>(
-          "SELECT record FROM athena_documents WHERE owner_id=$1 AND company_id=$2 AND idempotency_key=$3",
-          [s.ownerId, s.companyId, input.idempotencyKey],
-        );
-        if (existing.rows[0]) {
-          const d = DocumentRecordSchema.parse(existing.rows[0].record);
+        const existing = await this.store.findByIdempotencyKey(s, input.idempotencyKey);
+        if (existing) {
           if (
-            d.pages.length !== input.pageCount ||
-            d.sourceType !== input.sourceType ||
+            existing.pages.length !== input.pageCount ||
+            existing.sourceType !== input.sourceType ||
             (input.pageEdits &&
-              JSON.stringify(d.pages.map((p) => p.edit ?? { rotation: 0, crop: null })) !==
-                JSON.stringify(input.pageEdits)) ||
-            d.stage === "ARCHIVED"
+              JSON.stringify(
+                existing.pages.map((p) => p.edit ?? { rotation: 0, crop: null }),
+              ) !== JSON.stringify(input.pageEdits)) ||
+            existing.stage === "ARCHIVED"
           )
             throw deny("DOCUMENT_IDEMPOTENCY_CONFLICT");
-          return d;
+          return existing;
         }
-        const quota = await this.store.database.pool.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM athena_documents WHERE owner_id=$1 AND company_id=$2",
-          [s.ownerId, s.companyId],
-        );
-        if (Number(quota.rows[0]?.count) >= 100)
-          throw deny("DOCUMENT_COMPANY_QUOTA", 429);
+        await this.store.requireCapacity(s);
         if (input.pageEdits && input.pageEdits.length !== input.pageCount)
           throw deny("DOCUMENT_PAGE_EDITS_INVALID", 400);
         const d = DocumentRecordSchema.parse({
@@ -316,7 +382,8 @@ export class DocumentService {
     context: TrustedToolContext,
     reprocess = false,
   ) {
-    await this.require(s, id);
+    if ((await this.require(s, id)).sourceType === "GENERATED")
+      throw deny("DOCUMENT_SCAN_REQUIRED");
     const key = s.ownerId + ":" + s.companyId + ":" + id;
     if (this.active.has(key)) return this.require(s, id);
     if (this.active.size >= 4) throw deny("DOCUMENT_QUEUE_BUSY", 429);

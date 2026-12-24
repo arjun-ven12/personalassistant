@@ -203,7 +203,9 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
         <button type="button" disabled={!researchMissing || researchSetup.isPending} onClick={() => researchSetup.mutate("register")}>Register reviewed research adapter</button>
         <button type="button" disabled={!researchTool.data || researchSetup.isPending || researchTool.isError || researchTool.data.tool.enabled} onClick={() => researchSetup.mutate("review")}>Review exact research schema</button>
         <button type="button" disabled={!researchTool.data || researchSetup.isPending || researchTool.isError || researchTool.data.review?.status !== "REVIEWED" || researchTool.data.tool.enabled} onClick={() => researchSetup.mutate("activate")}>Activate reviewed research capability</button>
-        {researchSetup.isError ? <p role="alert">Research setup failed. Refresh and verify its current review state before retrying.</p> : null}
+        {researchSetup.isError ? <p role="alert">{researchSetup.error instanceof ApiClientError && researchSetup.error.code === "EMERGENCY_STOP_ACTIVE"
+          ? "Emergency stop is active. Research setup is paused."
+          : "Research setup failed. Refresh and verify its current review state before retrying."}</p> : null}
       </section>
 
       <form className="marketing-section" aria-label="Create campaign draft" onSubmit={event => { event.preventDefault(); createDraft.mutate(); }}>

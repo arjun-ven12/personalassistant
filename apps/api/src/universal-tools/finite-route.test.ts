@@ -20,9 +20,10 @@ describe("finite reviewed production adapters", () => {
 
   it("routes a native provider status read through review, authority, receipt, and audit", async () => {
     const store = new InMemoryUniversalToolStore();
+    const governanceStore = new InMemoryGovernanceStore(BUILT_IN_TOOLS, false);
     app = await buildApi({ corsOrigin: origin, privateNetworkRequired: true, nodeEnvironment: "test", logger: false,
       networkVerifier: new StaticNetworkVerifier("PRIVATE_NETWORK"),
-      governanceStore: new InMemoryGovernanceStore(BUILT_IN_TOOLS, false), universalToolStore: store });
+      governanceStore, universalToolStore: store });
     const registered = await app.inject({ method: "POST", url: "/api/auth/register", headers: { origin },
       payload: { email: "native-universal@example.com", displayName: "Native Owner", password: "Violet-Harbor-2026!" } });
     expect(registered.statusCode).toBe(200);
@@ -71,6 +72,13 @@ describe("finite reviewed production adapters", () => {
     const focusRequest = { invocationId: focusInvocationId, toolId: focus.id, arguments: {}, approvalId: null,
       idempotencyKey: focusInvocationId, requestedAt: new Date().toISOString() };
     expect((await app.inject({ method: "POST", url: "/api/universal-tools/invocations", headers, payload: focusRequest })).json()).toMatchObject({ status: "APPROVAL_REQUIRED" });
+
+    governanceStore.activateEmergencyStop(new Date().toISOString());
+    const stopped = await app.inject({ method: "POST", url: "/api/universal-tools/finite-providers", headers,
+      payload: { providerId: "athena.business-research", credentialReferenceId: null } });
+    expect(stopped.statusCode).toBe(409);
+    expect(stopped.json()).toMatchObject({ error: { code: "EMERGENCY_STOP_ACTIVE" } });
+    expect((await app.inject({ method: "GET", url: "/api/universal-tools/tools/athena.business-research%3Aresearch_market", headers })).statusCode).toBe(404);
   });
 
   it("routes an analytics API read through the same company-scoped gateway and verified business runtime", async () => {

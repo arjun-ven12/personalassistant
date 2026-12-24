@@ -147,9 +147,11 @@ import type { UniversalToolStore } from "../universal-tools/store.js";
 import type { MarketingService } from "../marketing/service.js";
 import type { MarketingArtifactReviewService } from "../marketing/review.js";
 import type { MarketingCampaignCoordinator } from "../marketing/coordinator.js";
+import type { DocumentService } from "../documents/service.js";
 
 export interface ApiRouteContext {
   documentChat?: (ownerId: string, text: string) => Promise<string | null>;
+  documentGenerate?: DocumentService["generate"];
   marketing: MarketingService;
   marketingReview: MarketingArtifactReviewService;
   marketingCoordinator: MarketingCampaignCoordinator;

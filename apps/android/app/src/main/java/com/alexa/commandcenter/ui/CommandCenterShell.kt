@@ -6,13 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -26,7 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -165,52 +166,53 @@ fun CommandCenterShell(
     }
     onExternalDestinationConsumed()
   }
-  val leftDestinations = listOf(
-    "Home" to Icons.Outlined.Home,
-    "Engineering" to Icons.Outlined.Code,
-  )
-  val rightDestinations = listOf(
-    "Workforce" to Icons.Outlined.Groups,
-    "Approvals" to Icons.Outlined.TaskAlt,
+  fun open(target: String) {
+    if (target == "Lock") { onLock(); return }
+    if (target == "Approvals") selectedApprovalId = null
+    if (target in listOf("Home", "Engineering", "Objectives", "Workforce", "Approvals", "Athena", "More")) {
+      destination = target
+      secondaryDestination = null
+    } else {
+      destination = "More"
+      secondaryDestination = target
+    }
+  }
+  BackHandler(enabled = destination != "Home") {
+    if (secondaryDestination != null && destination in listOf("More", "Athena")) secondaryDestination = null
+    else open("Home")
+  }
+  val tabs = listOf(
+    Triple("Home", "Home", Icons.Outlined.Home),
+    Triple("Objectives", "Goals", Icons.Outlined.Flag),
+    Triple("Athena", "Ask", Icons.Outlined.GraphicEq),
+    Triple("Approvals", "Inbox", Icons.Outlined.Inbox),
+    Triple("More", "More", Icons.Outlined.GridView),
   )
   Scaffold(
-      containerColor = CcBg,
-      bottomBar = {
-        Box {
-          NavigationBar(containerColor = CcSurface) {
-            leftDestinations.forEach { (label, icon) ->
-              NavigationBarItem(
-                selected = destination == label,
-                onClick = { destination = label; secondaryDestination = null },
-                icon = { Icon(icon, label) },
-                label = { Text(label) },
-              )
-            }
-            Spacer(Modifier.width(72.dp))
-            rightDestinations.forEach { (label, icon) ->
-              NavigationBarItem(
-                selected = destination == label,
-                onClick = { destination = label; secondaryDestination = null },
-                icon = { Icon(icon, label) },
-                label = { Text(label) },
-              )
-            }
-          }
-          FloatingActionButton(
-            onClick = { destination = "Athena"; secondaryDestination = null },
-            modifier = Modifier
-              .align(Alignment.TopCenter)
-              .offset(y = (-14).dp)
-              .size(62.dp)
-              .shadow(18.dp, CircleShape, ambientColor = CcBlue, spotColor = CcBlue),
-            shape = CircleShape,
-            containerColor = CcBlue,
-            contentColor = CcBg,
-          ) {
-            Icon(Icons.Outlined.GraphicEq, "Open Athena Voice", Modifier.size(28.dp))
-          }
+    containerColor = CcBg,
+    bottomBar = {
+      NavigationBar(containerColor = CcSurface, tonalElevation = 0.dp) {
+        tabs.forEach { (target, label, icon) ->
+          val active = if (destination in listOf("Engineering", "Workforce") || (destination == "Athena" && secondaryDestination != null)) "More" else destination
+          NavigationBarItem(
+            selected = active == target,
+            onClick = { open(target) },
+            colors = NavigationBarItemDefaults.colors(selectedIconColor = CcBlue, selectedTextColor = CcBlue,
+              indicatorColor = CcBlue.copy(alpha = .14f), unselectedIconColor = CcMuted, unselectedTextColor = CcMuted),
+            icon = {
+              val count = state.commandCenter?.approvals?.size ?: 0
+              if (target == "Athena") {
+                Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF7254EB), Color(0xFF315FDC))), RoundedCornerShape(16.dp))
+                  .padding(horizontal = 12.dp, vertical = 5.dp)) { Icon(icon, "Ask Athena", tint = Color.White) }
+              } else if (target == "Approvals" && count > 0) {
+                BadgedBox(badge = { Badge { Text(count.toString()) } }) { Icon(icon, "Approvals") }
+              } else Icon(icon, if (label != target) target else null)
+            },
+            label = { Text(label, maxLines = 1) },
+          )
         }
-      },
+      }
+    },
   ) { padding ->
       Column(Modifier.padding(padding)) {
         val companies = state.companies
@@ -220,8 +222,7 @@ fun CommandCenterShell(
             OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
               Icon(Icons.Outlined.Business, null)
               Spacer(Modifier.width(8.dp))
-              Text(if (state.portfolioMode) "All Companies" else companies.currentCompany.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              Spacer(Modifier.weight(1f))
+              Text(if (state.portfolioMode) "All Companies" else companies.currentCompany.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
               Icon(Icons.Outlined.ExpandMore, "Switch company")
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -240,23 +241,21 @@ fun CommandCenterShell(
         if (manageCompanies && companies != null) {
           CompanyManagementDialog(companies, { manageCompanies = false }, onCompanySelected, onCompanyCreated, onCompanyAction)
         }
-        if (destination == "Athena" && secondaryDestination == null) TextButton(onClick = { secondaryDestination = "Business" }) { Text("Business / Campaigns") }
-        if (destination == "Athena" && secondaryDestination == null) TextButton(onClick = { secondaryDestination = "Documents" }) { Text("Scan / Documents") }
         Box(Modifier.weight(1f)) { when (destination) {
-          "Home" -> if (state.portfolioMode) PortfolioHome(state, onCompanySelected, onPortfolioSearch) else ExecutiveHome(state, onRefresh, onObjectiveAction, onApprovalDecision)
+          "Home" -> if (state.portfolioMode) PortfolioHome(state, onCompanySelected, onPortfolioSearch) else ExecutiveHome(state, onRefresh, onObjectiveAction, onApprovalDecision, ::open)
           "Engineering" -> EngineeringScreen(state, engineeringActions.copy(approvals = { destination = "Approvals" }))
-          "Objectives" -> ObjectivesScreen(state, onCreateObjective, onObjectiveAction, onModifyObjective, onOnboardingObjectiveConsumed)
+          "Objectives" -> key(state.companies?.currentCompany?.id) { ObjectivesScreen(state, onCreateObjective, onObjectiveAction, onModifyObjective, onOnboardingObjectiveConsumed) }
           "Workforce" -> WorkforceScreen(state.commandCenter?.workforce, state.agentDetails, onAgentSelected)
           "Approvals" -> ApprovalsScreen(state, selectedApprovalId, { selectedApprovalId = it; if (it.isNotBlank()) onApprovalSelected(it) }, onApprovalDecisionWithReason)
           else -> when (secondaryDestination) {
             "Business" -> key(state.companies?.currentCompany?.id) { com.alexa.commandcenter.business.BusinessScreen(businessActions, onBack = { secondaryDestination = null }, onApprovals = { destination = "Approvals"; secondaryDestination = null }) }
-            "Documents" -> key(state.companies?.currentCompany?.id) { com.alexa.commandcenter.documents.DocumentsScreen(documentActions, onBack = { secondaryDestination = null }, onExplain = { text -> secondaryDestination = null; onSubmitMessage(text) }) }
+            "Documents" -> key(state.companies?.currentCompany?.id) { com.alexa.commandcenter.documents.DocumentsScreen(documentActions, onBack = { secondaryDestination = null }, onExplain = { text -> open("Athena"); onSubmitMessage(text) }) }
             "Activity" -> ActivityScreen(state, onBack = { secondaryDestination = null })
             "Workflows" -> WorkflowsScreen(state, onWorkflowSelected, onBack = { secondaryDestination = null })
             "Economy" -> EconomyScreen(state, onBack = { secondaryDestination = null })
             "Experiments" -> ExperimentsScreen(state, onExperimentsSelected, onBack = { secondaryDestination = null })
             "System" -> SystemScreen(state, environment, onNotificationPreferences, onBack = { secondaryDestination = null })
-            else -> AlexaConversationScreen(
+            else -> if (destination == "More") PhoneDirectory(environment.trustedWebOrigin, ::open) else AlexaConversationScreen(
               state = state,
               environment = environment,
               onRefresh = onRefresh,
@@ -374,6 +373,7 @@ fun CommandCenterShell(
   onRefresh: () -> Unit,
   onObjectiveAction: (String, String) -> Unit,
   onApprovalDecision: (String, Boolean) -> Unit,
+  open: (String) -> Unit,
 ) {
   val snapshot = state.commandCenter
   LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -381,14 +381,14 @@ fun CommandCenterShell(
       Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
           Text("Athena", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-          Text("CEO Command Center", color = CcBlue, style = MaterialTheme.typography.labelLarge)
+          Text("Company overview", color = CcBlue, style = MaterialTheme.typography.labelLarge)
         }
         IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, "Refresh command center") }
       }
     }
     item { ConnectionStateBanner(state.connection, state.lastUpdatedAt) }
     state.error?.let { item { ErrorBanner(it) } }
-    item { AlexaCoreMap(snapshot?.workforce, state.connection) }
+    item { QuickActions(open) }
     item { OrganizationMetrics(snapshot, state.health?.status) }
     item {
       SectionTitle("Needs your attention", snapshot?.attention?.total?.let { "$it pending" })
@@ -398,6 +398,7 @@ fun CommandCenterShell(
       SectionTitle("Active objectives", snapshot?.objectives?.summary?.active?.toString())
       ObjectiveRows(snapshot?.objectives, onObjectiveAction)
     }
+    item { AlexaCoreMap(snapshot?.workforce, state.connection) }
     item {
       SectionTitle("Workforce snapshot")
       WorkforceSnapshot(snapshot?.workforce)
@@ -512,8 +513,9 @@ private fun AlexaCoreMap(workforce: WorkforceGraph?, connection: ConnectionState
   val objectives = snapshot?.objectives?.summary
   val workforce = snapshot?.workforce?.summary
   val economy = snapshot?.economy?.overview
-  Surface(shape = RoundedCornerShape(8.dp), color = CcSurface, border = BorderStroke(1.dp, CcBorder)) {
-    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+  if (snapshot == null) { EmptyLine("Organization data unavailable"); return }
+  Surface(shape = RoundedCornerShape(24.dp), color = CcSurface) {
+    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF292549), Color(0xFF142440), CcSurface))).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
       Text("Organization health", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
       Text(health ?: "Synchronizing", color = statusColor(health ?: "UNKNOWN"), style = MaterialTheme.typography.labelLarge)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -619,22 +621,51 @@ private fun AlexaCoreMap(workforce: WorkforceGraph?, connection: ConnectionState
 
 @Composable private fun ObjectivesScreen(state: AlexaUiState, onCreate: (CreateObjectiveRequest) -> Unit, onAction: (String, String) -> Unit, onModify: (String, Int?, String?) -> Unit, onOnboardingObjectiveConsumed: () -> Unit) {
   var filter by rememberSaveable { mutableStateOf("ACTIVE") }
+  var reviewing by remember { mutableStateOf<Objective?>(null) }
   var createOpen by rememberSaveable { mutableStateOf(state.onboardingObjective != null) }
   var editing by remember { mutableStateOf<Objective?>(null) }
   val dashboard = state.commandCenter?.objectives
   val objectiveList = dashboard?.objectives.orEmpty().filter { objective ->
     when (filter) { "AT RISK" -> objective.status == "AT_RISK" || objective.deadlineStatus == "AT_RISK" || objective.budgetStatus == "BUDGET_AT_RISK"; "BLOCKED" -> objective.status == "BLOCKED"; "COMPLETED" -> objective.status == "COMPLETED"; else -> objective.status !in setOf("COMPLETED", "CANCELLED") }
   }
+  reviewing?.let { draft ->
+    val goal = dashboard?.goals?.find { it.id == draft.executiveGoalId }
+    val projects = dashboard?.projects.orEmpty().filter { it.objectiveExecutionId == draft.id }
+    val current = dashboard?.objectives?.find { it.id == draft.id }
+    val valid = current == draft && draft.status == "AWAITING_CONFIRMATION" && goal != null
+    AlertDialog(onDismissRequest = { reviewing = null }, title = { Text("Review objective") }, text = {
+      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(state.companies?.currentCompany?.name.orEmpty(), color = CcBlue)
+        Text(goal?.title.orEmpty(), fontWeight = FontWeight.SemiBold)
+        Text(goal?.description.orEmpty())
+        Text("${draft.budgetCredits} credits · ${goal?.priority.orEmpty()}")
+        projects.forEach { project -> Text(project.title, fontWeight = FontWeight.SemiBold); Text(project.outcome) }
+        Text(if (valid) "Activation starts planning and may reserve credits. Required approvals still apply." else "This draft changed. Close and review it again.")
+      }
+    }, confirmButton = {
+      Button(enabled = valid && state.connection == ConnectionState.ONLINE && state.objectiveInFlight == null,
+        onClick = { reviewing = null; onAction(draft.id, "resume") }) { Text("Confirm & activate") }
+    }, dismissButton = { TextButton(onClick = { reviewing = null }) { Text("Back") } })
+  }
   if (createOpen) ObjectiveCreateDialog(onDismiss = { createOpen = false; onOnboardingObjectiveConsumed() }, onCreate = { onCreate(it); createOpen = false; onOnboardingObjectiveConsumed() }, initialObjective = state.onboardingObjective.orEmpty())
   editing?.let { objective -> ObjectiveEditDialog(objective, onDismiss = { editing = null }, onSave = { budget, priority -> onModify(objective.id, budget, priority); editing = null }) }
   LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     item { Header("Objectives", "Outcome progress and execution progress are shown separately.", action = { createOpen = true }) }
+    state.error?.let { item { ErrorBanner(it) } }
+    if (state.objectiveInFlight != null) item {
+      LinearProgressIndicator(Modifier.fillMaxWidth())
+      Text("Updating objective. Workforce setup can take a few minutes.", style = MaterialTheme.typography.bodySmall)
+    }
     item { FilterRow(listOf("ACTIVE", "AT RISK", "BLOCKED", "COMPLETED"), filter) { filter = it } }
     items(objectiveList, key = { it.id }) { objective ->
       val goal = dashboard?.goals?.firstOrNull { it.id == objective.executiveGoalId }
       Column {
         ObjectiveRow(goal?.title ?: "Objective", objective, onAction)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (objective.status == "AWAITING_CONFIRMATION") {
+          Button(onClick = { reviewing = objective }, enabled = state.objectiveInFlight == null && !state.portfolioMode) { Text("Review draft") }
+        }
+        objective.blockers.orEmpty().forEach { Text(it, color = CcAmber, style = MaterialTheme.typography.bodySmall) }
+        if (state.objectiveInFlight == null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           if (objective.status == "PAUSED" || objective.status == "BLOCKED") TextButton(onClick = { onAction(objective.id, "resume") }) { Text("Resume") }
           if (objective.status !in setOf("COMPLETED", "CANCELLED")) TextButton(onClick = { editing = objective }) { Text("Adjust") }
           if (objective.status !in setOf("COMPLETED", "CANCELLED")) TextButton(onClick = { onAction(objective.id, "cancel") }, colors = ButtonDefaults.textButtonColors(contentColor = CcRed)) { Text("Cancel") }
@@ -645,28 +676,33 @@ private fun AlexaCoreMap(workforce: WorkforceGraph?, connection: ConnectionState
   }
 }
 
+internal fun objectiveCredits(input: String): Int? =
+  input.toIntOrNull()?.takeIf { it in 1..1_000_000 }
+
 @Composable private fun ObjectiveEditDialog(objective: Objective, onDismiss: () -> Unit, onSave: (Int?, String?) -> Unit) {
   var budget by remember(objective.id) { mutableStateOf(objective.budgetCredits.toString()) }
   var priority by remember(objective.id) { mutableStateOf("NORMAL") }
+  val credits = objectiveCredits(budget)
   AlertDialog(onDismissRequest = onDismiss, title = { Text("Adjust objective") }, text = {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedTextField(budget, { budget = it.filter(Char::isDigit) }, label = { Text("Budget credits") })
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedTextField(budget, { budget = it }, isError = credits == null, supportingText = { Text("1 to 1,000,000 credits") }, label = { Text("Budget credits") })
       FilterRow(listOf("LOW", "NORMAL", "HIGH", "URGENT"), priority) { priority = it }
       Text("Athena will validate current commitments and return a governed result.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
     }
-  }, confirmButton = { Button(onClick = { onSave(budget.toIntOrNull(), priority) }) { Text("Apply") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+  }, confirmButton = { Button(enabled = credits != null, onClick = { onSave(credits, priority) }) { Text("Apply") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable private fun ObjectiveCreateDialog(onDismiss: () -> Unit, onCreate: (CreateObjectiveRequest) -> Unit, initialObjective: String = "") {
   var title by remember { mutableStateOf(initialObjective.take(160)) }; var outcome by remember { mutableStateOf(initialObjective.take(1000)) }; var budget by remember { mutableStateOf("100") }; var priority by remember { mutableStateOf("NORMAL") }
+  val credits = objectiveCredits(budget)
   AlertDialog(onDismissRequest = onDismiss, title = { Text("Create objective") }, text = {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedTextField(title, { title = it }, label = { Text("What should Athena achieve?") })
-      OutlinedTextField(outcome, { outcome = it }, label = { Text("Success criteria") })
-      OutlinedTextField(budget, { budget = it.filter(Char::isDigit) }, label = { Text("Budget credits") })
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedTextField(title, { title = it.take(160) }, label = { Text("What should Athena achieve?") })
+      OutlinedTextField(outcome, { outcome = it.take(1000) }, label = { Text("Success criteria") })
+      OutlinedTextField(budget, { budget = it }, isError = credits == null, supportingText = { Text("1 to 1,000,000 credits") }, label = { Text("Budget credits") })
       FilterRow(listOf("LOW", "NORMAL", "HIGH", "URGENT"), priority) { priority = it }
     }
-  }, confirmButton = { Button(enabled = title.isNotBlank() && outcome.isNotBlank(), onClick = { onCreate(CreateObjectiveRequest(title, outcome, budgetCredits = budget.toIntOrNull() ?: 100, priority = priority)) }) { Text("Create") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+  }, confirmButton = { Button(enabled = credits != null && title.isNotBlank() && outcome.isNotBlank(), onClick = { credits?.let { onCreate(CreateObjectiveRequest(title.trim(), outcome.trim(), budgetCredits = it, priority = priority)) } }) { Text("Save draft") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable private fun WorkforceScreen(workforce: WorkforceGraph?, details: Map<String, WorkforceAgentDetail>, onAgentSelected: (String) -> Unit) {

@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { PhoneNavigation, PhoneRuntimeControls } from "./PhoneNavigation.js";
 import { AuditPage } from "./AuditPage.js";
 import { ApplicationsPage } from "./ApplicationsPage.js";
 import { CapabilityStudioPage } from "./CapabilityStudioPage.js";
@@ -442,7 +443,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
   return (
     <SpatialFrameworkProvider onInteraction={recordSpatialInteraction}>
       <PersistentSpatialRuntimeProvider apiClient={apiClient} onNavigate={navigate}>
-        <PersistentVoiceRuntimeProvider apiClient={apiClient} onNavigate={navigate}>
+        <PersistentVoiceRuntimeProvider apiClient={apiClient} onNavigate={navigate} companyId={companies.data?.currentCompany.id}>
           {onboardingOpen && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} onClose={() => setOnboardingOpen(false)} onEnter={() => { setOnboardingOpen(false); navigate("/objectives?onboarding=1"); }} />}
           {spatialModeEnabled ? (
             <SpatialCommandSpace
@@ -481,6 +482,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     />
                     <kbd>⌘K</kbd>
                   </div>
+                  <PhoneRuntimeControls key={pathname} />
                   <div className="owner-menu">
                     {onboarding.data && <button type="button" className="text-button" onClick={() => setOnboardingOpen(true)}>{onboarding.data.preferences.completed ? "Personalise" : "Set up Athena"}</button>}
                     <label className="company-switcher">
@@ -588,6 +590,13 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                 </aside>
 
                 <main className="content">
+                  <PhoneNavigation pages={navigation} pathname={pathname} navigate={navigate}
+                    tabs={{ "/voice": voiceTabs, "/memory": memoryTabs, "/automation": automationTabs,
+                      "/applications": applicationTabs, "/workspace": workspaceTabs, "/ai": aiTabs,
+                      "/security": securityTabs, "/engineering": engineeringTabs }}
+                    pending={pendingApprovals.isError ? undefined : pendingApprovals.data?.length}
+                    logout={logout} spatialBusy={setSpatialMode.isPending}
+                    spatial={() => setSpatialMode.mutate({ enabled: true, source: "dashboard" })} />
                   {pathname === "/" ? <>
                     {onboarding.data?.preferences.completed && <section className="workspace-recommendations" aria-label="Recommended workspace shortcuts"><span>Recommended for you</span>{onboarding.data.recommendations.map(item => <button key={item.route} type="button" className="text-button" onClick={() => navigate(item.route)}>{item.label}</button>)}</section>}
                     <Dashboard apiClient={apiClient} />
@@ -658,7 +667,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       description="Coordinate and monitor multi-step autonomous work."
                       title="Workflows"
                     >
-                      <WorkflowsPage apiClient={apiClient} />
+                      <WorkflowsPage apiClient={apiClient} key={companies.data?.currentCompany.id} />
                     </OperationalPage>
                   ) : null}
                   {pathname === "/objectives" ? (

@@ -24,6 +24,7 @@ import {
 
 import type {
   ApprovalRequest,
+  GeneratedDocumentReceipt,
   NativeProviderDashboardResponse,
   VoiceProfileRecord,
   VoiceRuntimeState,
@@ -36,7 +37,7 @@ import {
   runDeterministicVoiceNavigationTarget,
   type ApplicationVoiceCommand,
 } from "./voiceNavigation.js";
-import { CrossDeviceRouteSchema } from "@alexa-control/shared";
+import { CrossDeviceRouteSchema, isGeneratePdfUtterance } from "@alexa-control/shared";
 import {
   isCrossDeviceUtterance,
   webClientInstanceId,
@@ -48,6 +49,7 @@ import {
   voiceRouteFailureMessage,
 } from "./voiceRuntimeParsing.js";
 import { collectVoicePageContext } from "./voicePageContext.js";
+import { GeneratedPdfDownload } from "./GeneratedDocument.js";
 
 const VOICE_ENABLED_KEY = "alexa.voiceRuntime.enabled";
 const VOICE_PANEL_KEY = "alexa.voiceRuntime.panel";
@@ -248,10 +250,12 @@ const findNativeProviderForApp = (
 export const PersistentVoiceRuntimeProvider = ({
   apiClient,
   onNavigate,
+  companyId,
   children,
 }: {
   apiClient: ApiClient;
   onNavigate: (path: string) => void;
+  companyId: string | undefined;
   children: ReactNode;
 }) => {
   const streamRef = useRef<MediaStream | null>(null);
@@ -279,6 +283,10 @@ export const PersistentVoiceRuntimeProvider = ({
   }));
   const [panelState, setPanelStateState] = useState<PanelState>(readPanelState);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [generatedDocument, setGeneratedDocument] = useState<{
+    companyId: string;
+    receipt: GeneratedDocumentReceipt;
+  } | null>(null);
   const [paused, setPaused] = useState(false);
   const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
   const [approvalPassword, setApprovalPassword] = useState("");
@@ -377,6 +385,34 @@ export const PersistentVoiceRuntimeProvider = ({
       if (!trimmed) return;
       const started = performance.now();
       setRuntimeError(null);
+      if (isGeneratePdfUtterance(trimmed)) {
+        setGeneratedDocument(null);
+        const turnId = crypto.randomUUID();
+        setFrame((current) => ({
+          ...current, state: "understanding", transcript: "", finalTranscript: "",
+          message: "Creating your PDF.",
+        }));
+        let message: string;
+        try {
+          const result = await apiClient.recordVoiceTranscript({
+            sessionId: sessionIdRef.current,
+            turnId,
+            transcript: trimmed,
+            confidence,
+            isFinal: true,
+            wakeWordDetected: true,
+            source: "browser",
+          });
+          if (companyId && result.generatedDocument)
+            setGeneratedDocument({ companyId, receipt: result.generatedDocument });
+          message = result.responseText ?? "Athena did not return a PDF.";
+        } catch (error) {
+          message = error instanceof Error ? error.message : "The PDF could not be created.";
+        }
+        setFrame((current) => ({ ...current, state: "listening", transcript: "", finalTranscript: "", message }));
+        speak(message);
+        return;
+      }
       if (isCrossDeviceUtterance(trimmed)) {
         try {
           const currentRoute = CrossDeviceRouteSchema.safeParse(window.location.pathname);
@@ -794,7 +830,7 @@ export const PersistentVoiceRuntimeProvider = ({
         speak(responseText);
       }
     },
-    [apiClient, loadPendingApproval, onNavigate, speak],
+    [apiClient, companyId, loadPendingApproval, onNavigate, speak],
   );
 
   const decidePendingApproval = useCallback(
@@ -1316,6 +1352,10 @@ export const PersistentVoiceRuntimeProvider = ({
               </span>
               <strong>{frame.transcript || frame.finalTranscript || "Voice OS"}</strong>
               <small>{runtimeError ?? frame.message}</small>
+              {generatedDocument && generatedDocument.companyId === companyId ? (
+                <GeneratedPdfDownload key={generatedDocument.receipt.documentId}
+                  apiClient={apiClient} document={generatedDocument.receipt} />
+              ) : null}
             </div>
             <div className="persistent-spatial-metrics">
               <span>

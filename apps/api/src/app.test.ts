@@ -131,6 +131,16 @@ describe("Phase 2.1 API", () => {
     await app.close();
   });
 
+  it("resolves business summaries only for an authorized company", async () => {
+    const url = "/api/business-os/summary";
+    const summary = await app.inject({ method: "GET", url, headers: { cookie, origin } });
+    expect(summary.statusCode).toBe(200);
+    const foreign = await app.inject({
+      method: "GET", url, headers: { cookie, origin, "x-company-id": crypto.randomUUID() },
+    });
+    expect([403, 404]).toContain(foreign.statusCode);
+  });
+
   it("document routes require authentication even without configured storage", async () => {
     const response = await app.inject({ method: "GET", url: "/api/documents" });
     expect(response.statusCode).toBe(401);

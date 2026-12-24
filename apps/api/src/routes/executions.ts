@@ -11,6 +11,7 @@ import {
   SignedCommandEnvelopeSchema,
   NativeProviderHostStatusSchema,
   NativeCapabilityDispatchRequestSchema,
+  type ReadOnlyExecutionRequest,
 } from "@alexa-control/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -114,6 +115,12 @@ const nativeProviderRequestFor = (target: { toolName: string; arguments: unknown
     ? NativeCapabilityDispatchRequestSchema.parse(target.arguments)
     : null;
 
+// Signed agent envelopes retain transport-only workspace fields. Owner HTTP
+// responses use the public view, whose strict schema excludes both fields.
+const executionViewProjection = ExecutionRequestViewSchema.strip();
+const executionView = (request: ReadOnlyExecutionRequest) =>
+  executionViewProjection.parse(request);
+
 export const registerExecutionRoutes = (
   app: FastifyInstance,
   context: ApiRouteContext,
@@ -130,7 +137,7 @@ export const registerExecutionRoutes = (
     },
     async (request) => {
       const identity = context.security.getIdentity(request);
-      return ExecutionRequestViewSchema.parse(
+      return executionView(
         await context.executions.create({
           ownerId: identity.user.id,
           sessionId: identity.session.id,
@@ -149,7 +156,7 @@ export const registerExecutionRoutes = (
     async (request) => {
       const identity = context.security.getIdentity(request);
       return ExecutionListResponseSchema.parse(
-        await context.executionStore.list(identity.user.id, 100),
+        (await context.executionStore.list(identity.user.id, 100)).map(executionView),
       );
     },
   );
@@ -169,7 +176,7 @@ export const registerExecutionRoutes = (
         );
       const provenance = await context.executions.provenance(execution.id);
       return ExecutionDetailResponseSchema.parse({
-        request: execution,
+        request: executionView(execution),
         result: (await context.executionStore.getResult(execution.id)) ?? null,
         provenance,
         readOnlyCapabilityExecution: context.readOnlyExecutionEnabled
@@ -212,7 +219,7 @@ export const registerExecutionRoutes = (
         metadata: { executionRequestId: execution.id, toolName: execution.toolName },
       });
       return ExecutionExportResponseSchema.parse({
-        request: execution,
+        request: executionView(execution),
         result: (await context.executionStore.getResult(execution.id)) ?? null,
         provenance,
         exportedAt: new Date().toISOString(),
@@ -280,7 +287,7 @@ export const registerExecutionRoutes = (
         requestId: request.id,
         metadata: { executionRequestId },
       });
-      return ExecutionCancelResponseSchema.parse({ request: execution });
+      return ExecutionCancelResponseSchema.parse({ request: executionView(execution) });
     },
   );
 

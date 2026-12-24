@@ -1,0 +1,178 @@
+.phone-dock, .phone-overview, .phone-sheet { display: none; }
+
+@media (max-width: 800px) {
+  :root {
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --bg: #090b12;
+    --surface: #141720;
+    --surface-2: #1a1e2a;
+    --text-2: #b0b7c9;
+    --text-3: #959db4;
+    --accent: #a8b6ff;
+    --radius: 16px;
+    --radius-lg: 20px;
+    --dock: calc(68px + env(safe-area-inset-bottom));
+    color-scheme: dark;
+  }
+  .app-shell:is(.operational-shell,.home-shell) {
+    display: grid;
+    grid-template: "topbar" auto "content" minmax(0,1fr) / minmax(0,1fr);
+    height: 100dvh;
+    min-height: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--dock) env(safe-area-inset-left);
+    background: var(--bg);
+  }
+  .app-shell :is(.sidebar,.telemetry-bar,.command-palette,.product-kicker,.company-switcher > span),
+  .app-shell .owner-menu > :not(.company-switcher), .app-shell .content::before { display: none; }
+  .app-shell .topbar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 16px; gap: 12px; height: auto; background: var(--bg);
+  }
+  .topbar .brand-cluster { gap: 9px; min-width: max-content; }
+  .topbar .brand-mark { background: linear-gradient(130deg,#9163ff,#446df4); color: white; border-radius: 11px; width: 32px; height: 32px; }
+  .topbar .product-name { font: 650 19px var(--sans); letter-spacing: -.6px; }
+  .topbar .owner-menu, .topbar .company-switcher { display: flex; min-width: 0; padding: 0; border: none; background: none; }
+  .topbar .company-switcher select { width: 100%; min-width: 0; max-width: 44vw; height: 44px; border-radius: 14px; text-overflow: ellipsis; background-color: var(--surface); padding-inline: 10px; }
+  .app-shell > .content {
+    display: block; overflow: auto; height: 100%; min-height: 0; min-width: 0;
+    padding: 16px 16px 32px; scroll-padding-block: 18px; background: var(--bg);
+    overflow-wrap: anywhere;
+  }
+  .app-shell .content > :not(.phone-dock,.phone-sheet) { max-width: 100%; min-width: 0; }
+  .app-shell button, .auth-card button { min-height: 44px; touch-action: manipulation; }
+  body :is(.app-shell,.auth-card) :is(input:not([type=checkbox],[type=radio],[type=range]),select,textarea) { font-size: 16px; min-height: 44px; max-width: 100%; min-width: 0; }
+  .app-shell :is(.phone-dock,.phone-sheet,.phone-overview) button {
+    display: flex; gap: 10px; align-items: center; padding: 0;
+    border: none; background: none; box-shadow: none; color: inherit; font-family: var(--sans);
+  }
+  .app-shell :is(.phone-dock,.phone-sheet,.phone-overview) button:active { opacity: .68; }
+  .phone-dock {
+    position: fixed; z-index: 120; inset: auto 0 0; display: flex; height: var(--dock);
+    padding: 5px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: #10121bf5; backdrop-filter: blur(24px); border-top: 1px solid #ffffff12;
+  }
+  .app-shell .phone-dock button {
+    position: relative; flex: 1; flex-direction: column; justify-content: center;
+    gap: 5px; color: var(--text-2); font-size: 11px; font-weight: 550;
+  }
+  .app-shell .phone-dock button[aria-current] { color: #a5b4ff; }
+  .phone-dock button:nth-child(3) svg { background: linear-gradient(130deg,#9064ff,#3767ed); border-radius: 16px; width: 46px; height: 32px; padding: 5px; margin-top: -10px; color: white; }
+  .phone-dock b { position: absolute; top: 0; left: 55%; background: #ec6281; border-radius: 15px; padding: 2px 5px; color: white; }
+  .phone-overview { display: grid; gap: 14px; margin-bottom: 24px; }
+  .app-shell .phone-overview .phone-brief {
+    position: relative; overflow: hidden; flex-direction: column; align-items: start;
+    padding: 24px 20px; border-radius: 24px; color: white; isolation: isolate;
+    background: radial-gradient(ellipse at 90% 110%,#69bbfc,transparent 52%),linear-gradient(110deg,#282555,#4943b8 68%,#9277ff);
+  }
+  .phone-brief::after {
+    content: ""; position: absolute; z-index: -1; width: 260px; height: 260px; top: -60px; right: -112px;
+    background: repeating-radial-gradient(ellipse at center,transparent 0 8px,#fff3 9px,transparent 10px);
+    transform: skew(-32deg);
+  }
+  .phone-brief svg { position: absolute; right: 18px; top: 18px; }
+  .phone-brief span { font-size: 14px; color: #e4e5ff; }
+  .phone-brief strong { font-size: clamp(23px,7vw,32px); font-weight: 620; letter-spacing: -1px; }
+  .phone-overview > div { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+  .app-shell .phone-overview > div button { flex-direction: column; font-size: 11px; font-weight: 550; gap: 7px; }
+  .phone-overview > div svg { border-radius: 17px; width: 50px; height: 50px; padding: 14px; color: #bac5ff; background: #1b2031; }
+  .phone-sheet[open] {
+    display: flex; flex-direction: column; position: fixed; margin: auto auto 0; width: 100%; max-width: 100%;
+    height: 90dvh; max-height: 95dvh; border-radius: 26px 26px 0 0; padding: 12px 18px env(safe-area-inset-bottom);
+    background: #10131d; border: 1px solid #ffffff17; color: var(--text);
+  }
+  .phone-sheet::backdrop { background: #02040ac7; backdrop-filter: blur(6px); }
+  .phone-sheet header,.phone-sheet label { display: flex; align-items: center; gap: 10px; }
+  .phone-sheet header { justify-content: space-between; margin-bottom: 12px; }
+  .phone-sheet header h2 { margin: 0; font: 650 28px var(--sans); letter-spacing: -1px; }
+  .phone-sheet header button { width: 44px; justify-content: center; }
+  .phone-sheet label { background: #202432; border-radius: 15px; padding-inline: 14px; color: #bec5da; }
+  .phone-sheet label input { padding: 0; flex: 1; border: 0; background: none; }
+  .phone-results { overflow: auto; overscroll-behavior: contain; padding-bottom: 20px; }
+  .phone-results h3 { margin: 22px 0 8px; font: 550 13px var(--sans); color: var(--text-2); }
+  .app-shell .phone-results button { width: 100%; min-height: 52px; border-bottom: 1px solid #ffffff0d; border-radius: 0; font-size: 16px; font-weight: 500; }
+  .phone-results svg { color: #aebaff; }
+  .phone-results svg + svg { margin-left: auto; color: #8990a6; }
+  .auth-shell { padding: max(18px,env(safe-area-inset-top)) 16px max(18px,env(safe-area-inset-bottom)); min-height: 100dvh; }
+  .auth-shell .auth-card { min-width: 0; max-width: 100%; padding: 24px; border-radius: 26px; background: linear-gradient(145deg,#1b2037,#10131c 42%); }
+  .auth-copy .eyebrow,.home-page-header .home-header-kicker { display: none; }
+  .app-shell :is(.home-page-header h1,.objectives-header h1,.operational-page-header h1,.tabbed-workspace-header h2) { font: 650 27px/1.15 var(--sans); letter-spacing: -.9px; }
+  .app-shell :is(.workspace-tabs,.objectives-tabs) { display: flex; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; }
+  .app-shell :is(.workspace-tabs,.objectives-tabs) button { flex: none; }
+  .app-shell :is(.objectives-page,.tabbed-workspace,.operational-page,.marketing-page,.wide-page) { padding: 0; }
+  .app-shell :is(.objectives-header,.objective-actions,.panel-heading,.objective-detail > header) { flex-wrap: wrap; gap: 12px; }
+  .app-shell :is(.objectives-workspace,.objective-composer,.company-layout,.company-create,.brain-summary-grid,.brain-workforce-grid,.command-hero-card) { grid-template-columns: minmax(0,1fr); }
+  .app-shell :is(.objective-stats,.command-metric-grid) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .app-shell :is(.objective-composer,.company-create) > * { min-width: 0; grid-column: 1; }
+  .persistent-voice-overlay { bottom: calc(var(--dock) + 10px); }
+}
+
+.phone-controls { display: none; }
+@media (max-width: 800px) {
+  .app-shell .topbar { gap: 6px; padding-inline: 12px; }
+  .topbar .brand-cluster > div { display: none; }
+  .topbar .owner-menu { flex: 1; order: 1; justify-content: start; }
+  .topbar .company-switcher select { max-width: 100%; font-family: var(--sans); }
+  .phone-controls { display: flex; order: 2; }
+  .topbar .phone-controls button {
+    position: relative; display: grid; place-items: center; width: 44px; color: #bec7df; padding: 0;
+    background: transparent; border: none; border-radius: 50%; box-shadow: none;
+  }
+  .phone-controls button[data-active=true]::after { content: ""; position: absolute; right: 5px; top: 6px; background: #6deabe; width: 7px; height: 7px; border-radius: 50%; }
+  .topbar .phone-controls button[aria-expanded=true] { background: #262a3a; }
+  body:has(.phone-controls) .persistent-spatial-panel {
+    display: none; top: calc(66px + env(safe-area-inset-top)); left: auto; right: 12px;
+    width: min(350px,100vw - 24px); max-height: calc(100dvh - var(--dock) - 78px - env(safe-area-inset-top));
+    overflow-y: auto; background: #141925; border-radius: 20px;
+  }
+  body:has(.phone-voice[aria-expanded=true]) .persistent-voice-panel,
+  body:has(.phone-camera[aria-expanded=true]) .persistent-spatial-panel:not(.persistent-voice-panel) { display: grid; }
+  .persistent-spatial-panel button { min-height: 44px; }
+  .persistent-spatial-panel-grip { pointer-events: none; }
+  .phone-sheet input, .auth-card input { font-family: var(--sans); }
+  .app-shell .agents-control-page .agent-directory-panel { min-width: 0; max-width: 100%; overflow-x: auto; }
+  .app-shell .agents-control-page .agent-directory-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 56px; }
+  .app-shell .objective-form-row, .app-shell .voice-form { display: grid; grid-template-columns: minmax(0,1fr); }
+  .app-shell .voice-center:not(.conversation-center) { display: flex; flex-direction: column; }
+  .voice-center:not(.conversation-center) .voice-grid { order: 2; }
+  .voice-center .voice-hero .eyebrow { display: none; }
+}
+
+.phone-reply, .app-shell button.phone-silence, .app-shell button.phone-add-company { display: none; }
+@media (max-width: 800px) {
+  .app-shell button.phone-add-company, .app-shell button.phone-silence { display: inline-flex; }
+  .app-shell button.phone-add-company { margin-top: 14px; }
+  .app-shell .phone-reply { display: block; font: 500 16px/1.5 var(--sans); margin-block: 14px; }
+  .app-shell .voice-center:not(.conversation-center) .voice-hero { padding: 0; display: block; border: none; background: none; }
+  .app-shell .voice-center:not(.conversation-center) .voice-hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .app-shell .voice-lab-layout > section:first-child {
+    background: linear-gradient(125deg,#24234b,#161d30); padding: 18px; border-radius: 22px;
+  }
+  .app-shell .voice-lab-layout .voice-form input { width: 100%; background: #0e1222; }
+  .app-shell .voice-lab-layout .voice-form button, .app-shell .objectives-page .primary-action,
+  .app-shell .phone-add-company, .app-shell form.marketing-section button[type=submit] {
+    background: #aebcff; color: #0d1630; border: none; border-radius: 14px; justify-content: center;
+    padding-inline: 16px; font: 620 15px var(--sans); letter-spacing: normal; text-transform: none;
+  }
+  .app-shell .marketing-page { display: flex; flex-direction: column; }
+  .app-shell .marketing-page > .marketing-header { order: -2; }
+  .app-shell .marketing-page > form.marketing-section { order: -1; }
+  .app-shell :is(form.marketing-section,.company-create,.objective-composer) {
+    display: grid; gap: 16px; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+  }
+  .app-shell :is(form.marketing-section,.company-create,.objective-composer) label {
+    display: grid; gap: 8px; color: #c2c9da; font: 550 14px var(--sans); letter-spacing: normal; text-transform: none;
+  }
+  .app-shell :is(form.marketing-section,.company-create,.objective-composer) :is(input,textarea,select) {
+    width: 100%; font-family: var(--sans); border-radius: 12px; background-color: var(--bg); padding: 10px 12px;
+  }
+  .app-shell .objective-stats { border-radius: 18px; gap: 1px; background: var(--border); }
+  .app-shell .objective-stats > div { border: 0; background: var(--surface); padding: 16px; }
+  .app-shell .objective-stats span { color: #bdc6db; font-size: 13px; text-transform: none; }
+  .app-shell .objective-stats strong { font: 600 24px var(--sans); }
+  .app-shell .objective-stats > div:nth-child(2) svg { color: #f5c281; }
+  .app-shell .objective-stats > div:nth-child(3) svg { color: #f89da5; }
+  .app-shell .objective-stats > div:nth-child(4) svg { color: #59dcb8; }
+  .app-shell :is(.phone-sheet,.phone-dock,.phone-overview) button { -webkit-tap-highlight-color: transparent; }
+  .phone-overview > div button { min-width: 0; }
+  .app-shell :is(.phone-dock,.phone-sheet,.phone-overview) button:focus-visible { outline: 2px solid var(--accent); }
+}

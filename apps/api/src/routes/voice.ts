@@ -13,6 +13,7 @@ import {
   VoiceCaptureLeaseRequestSchema,
   VoiceCaptureLeaseResponseSchema,
   RecordVoiceTranscriptRequestSchema,
+  isGeneratePdfUtterance,
 } from "@alexa-control/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -22,6 +23,7 @@ import { verifyEnvelopeSignature } from "../identity/crypto.js";
 import { ExecutionError } from "../execution/errors.js";
 import { companyScope } from "../companies/scope.js";
 import { installCompanyRouteGuard } from "./company-guard.js";
+import { authorizeDocumentGeneration } from "./documents.js";
 
 const VoiceTranscriptHistoryResponseSchema = z
   .object({
@@ -301,6 +303,36 @@ export const registerVoiceRoutes = (app: FastifyInstance, context: ApiRouteConte
           "VOICE_CAPTURE_NOT_OWNED",
           "Voice capture is no longer owned by this web session.",
         );
+      // An explicit literal-content command is resolved before model fallback.
+      // Its document body stays out of the voice transcript and conversation history.
+      if (isGeneratePdfUtterance(body.transcript)) {
+        const pdf = /^create (?:a )?pdf titled (.{1,120}?) containing ([\s\S]+)$/i.exec(body.transcript);
+        if (!pdf || !body.isFinal || body.confidence < 0.55 || !body.wakeWordDetected)
+          throw new ExecutionError(
+            422, "DOCUMENT_VOICE_CLARIFICATION", "Say ‘Create a PDF titled [title] containing [text]’.",
+          );
+        const generate = context.documentGenerate;
+        if (!generate)
+          throw new ExecutionError(
+            503, "DOCUMENTS_UNAVAILABLE", "The private document vault is unavailable.",
+          );
+        const scope = await authorizeDocumentGeneration(context, request);
+        const generatedDocument = await generate(
+          scope,
+          { idempotencyKey: body.turnId ?? crypto.randomUUID(), title: pdf[1], body: pdf[2] },
+          async () => { await authorizeDocumentGeneration(context, request); },
+          { requestId: request.id, ipAddress: request.ip },
+        );
+        const response = await context.voice.recordTranscript({
+          ownerId: identity.user.id, deviceId: identity.session.id,
+          body: { ...body, transcript: "Create a private PDF", pageContext: undefined },
+          requestId: request.id, ipAddress: request.ip,
+          governanceSessionId: identity.session.id,
+          networkState: context.security.getNetworkState(request),
+          responseOverride: "Your PDF is ready to download in Athena.",
+        });
+        return VoiceTranscriptResponseSchema.parse({ ...response, generatedDocument });
+      }
       return VoiceTranscriptResponseSchema.parse(
         await context.voice.recordTranscript({
           ownerId: identity.user.id,

@@ -657,7 +657,14 @@ export class ExternalHarvestService {
     const activeWorkflowCount = workflows.filter(
       (workflow) => !["COMPLETED", "CANCELLED", "FAILED"].includes(workflow.status),
     ).length;
-    const organization = dashboard.manifests.map((manifest) => {
+    // Keep the manager referenced by the preview even in a large workforce.
+    const preview = [...dashboard.manifests]
+      .sort((left, right) =>
+        Number(right.id === "engineering_manager") - Number(left.id === "engineering_manager") ||
+        left.id.localeCompare(right.id),
+      )
+      .slice(0, 100);
+    const organization = preview.map((manifest) => {
       const reviewer = ["review_agent", "security_agent"].includes(manifest.id);
       return {
         id: manifest.id,
