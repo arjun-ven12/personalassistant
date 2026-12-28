@@ -26,6 +26,21 @@ const capability = (
 
 export const BUILT_IN_INTEGRATIONS: BuiltInIntegration[] = [
   {
+    id:"figma",provider:"figma",category:"documentation",displayName:"Figma",version:"1.0.0",
+    supportedAuth:["pat"],healthSummary:"Read a selected design file.",
+    capabilities:[capability({id:"figma.file.read",name:"Inspect file",description:"Read the file name and top-level pages for a selected file key.",category:"documentation",risk:"low",approvalRequired:false,destructive:false,operations:["figma.file"]})],
+  },
+  {
+    id:"instagram",provider:"instagram",category:"communication",displayName:"Instagram",version:"1.0.0",
+    supportedAuth:["oauth"],healthSummary:"Read an authorised professional profile.",
+    capabilities:[capability({id:"instagram.profile.read",name:"View profile",description:"Read the username of your professional account.",category:"communication",risk:"low",approvalRequired:false,destructive:false,operations:["instagram.profile"]})],
+  },
+  {
+    id:"mailchimp",provider:"mailchimp",category:"communication",displayName:"Mailchimp",version:"1.0.0",
+    supportedAuth:["pat"],healthSummary:"Create an unsent campaign draft.",
+    capabilities:[capability({id:"mailchimp.campaign.draft",name:"Create campaign draft",description:"Create a regular campaign draft for one audience. Sending is disabled.",category:"communication",risk:"medium",approvalRequired:true,destructive:false,operations:["mailchimp.draft"]})],
+  },
+  {
     id: "mcp_local_fixture", provider: "mcp_local", category: "documentation",
     displayName: "Local MCP compatibility fixture", version: "1.0.0",
     supportedAuth: ["local_app"],

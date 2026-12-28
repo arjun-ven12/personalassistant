@@ -1,4 +1,5 @@
 import {
+  EngineeringTransportRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalIdParametersSchema,
   ApprovalListResponseSchema,
@@ -8,6 +9,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
+import { ApiSecurityError } from "../identity/errors.js";
 import type { ApiRouteContext } from "./context.js";
 
 const ApprovalQuerySchema = z
@@ -57,6 +59,18 @@ export const registerApprovalRoutes = (
       const identity = context.security.getIdentity(request);
       const { approvalId } = ApprovalIdParametersSchema.parse(request.params);
       const approval = await context.approvals.get(identity.user.id, approvalId);
+      if (await context.commercialBoundary?.accountKind(identity.user.id) === "CUSTOMER") {
+        const stored = await context.governanceStore.findApprovalById(approvalId);
+        if (!stored || stored.ownerId !== identity.user.id || stored.actionDigest !== approval.actionDigest)
+          throw new ApiSecurityError(403, "APPROVAL_SCOPE_DENIED", "Engineering approval scope mismatch.");
+        const action = EngineeringTransportRequestSchema.parse(stored.action.arguments);
+        if (action.capability !== approval.toolName || action.companyId !== context.companyContext.get(request).companyId ||
+          action.workspaceLocatorId !== approval.workspaceId || action.operationId !== approval.actionId)
+          throw new ApiSecurityError(403, "APPROVAL_SCOPE_DENIED", "Engineering approval scope mismatch.");
+        const workspace = await context.registry.getWorkspace(identity.user.id, action.workspaceLocatorId);
+        const device = await context.commercialEngineering!.checkDevice(identity.user.id);
+        await context.commercialEngineering!.checkExecution(identity.user.id, workspace, device, action);
+      }
       const recentAuthenticationRequired =
         approval.approvalRequirement === "recent_authentication";
       if (recentAuthenticationRequired) {

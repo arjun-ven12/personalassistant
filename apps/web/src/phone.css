@@ -23,7 +23,9 @@
     background: var(--bg);
   }
   .app-shell :is(.sidebar,.telemetry-bar,.command-palette,.product-kicker,.company-switcher > span),
-  .app-shell .owner-menu > :not(.company-switcher), .app-shell .content::before { display: none; }
+  .app-shell .owner-menu > :not(.company-switcher,.workspace-plan), .app-shell .content::before { display: none; }
+  .app-shell .topbar .owner-menu:has(.workspace-plan) { justify-content: end; }
+  .app-shell .topbar .workspace-plan { min-height: 44px; }
   .app-shell .topbar {
     display: flex; justify-content: space-between; align-items: center;
     padding: 8px 16px; gap: 12px; height: auto; background: var(--bg);
@@ -155,7 +157,6 @@
   }
   .app-shell .marketing-page { display: flex; flex-direction: column; }
   .app-shell .marketing-page > .marketing-header { order: -2; }
-  .app-shell .marketing-page > form.marketing-section { order: -1; }
   .app-shell :is(form.marketing-section,.company-create,.objective-composer) {
     display: grid; gap: 16px; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
   }

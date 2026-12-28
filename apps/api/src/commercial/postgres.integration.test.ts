@@ -1,5 +1,7 @@
+import { checkWorkspaceLimit } from "./workspace-limits.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  CreatePairingIntentResponseSchema,
   initialOnboardingPreferences,
   ProductEntitlementsSchema,
 } from "@alexa-control/shared";
@@ -22,7 +24,7 @@ const url = safeTestDatabaseUrl();
 const owner = crypto.randomUUID();
 const other = crypto.randomUUID();
 const configuration = ProductEntitlementsSchema.parse({
-  features: ["workspace"],
+  features: ["workspace", "automation", "agents", "marketing", "memory", "engineering"],
   models: [],
   integrations: [],
   limits: {
@@ -50,6 +52,23 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       annualPriceId: null,
       usagePriceId: null,
     });
+    const bootstrap = await buildApi({
+      corsOrigin: "http://localhost:5173", privateNetworkRequired: false, nodeEnvironment: "test",
+      logger: false, database, identityStore: new PostgresIdentityStore(database.pool),
+    });
+    try {
+      const response = await bootstrap.inject({method: "POST", url: "/api/auth/register",
+        headers: {origin: "http://localhost:5173"}, payload: {
+          email: "owner-test@example.test", displayName: "Private Owner", password: crypto.randomUUID()+"Aa!",
+        }});
+      expect(response.statusCode).toBe(200);
+      const raw = response.headers["set-cookie"];
+      const cookie = (Array.isArray(raw) ? raw[0] : raw)?.split(";")[0] ?? "";
+      const status = await bootstrap.inject({url:"/api/commercial/status",headers:{cookie}});
+      expect(status.json()).toMatchObject({mode:"PRIVATE_WORKSPACE",account:null});
+      for (const url of ["/api/companies", "/api/tasks", "/api/workflows", "/api/agents/dashboard"])
+        expect((await bootstrap.inject({url, headers:{cookie}})).statusCode,url).toBe(200);
+    } finally { await bootstrap.close(); }
     for (const id of [owner, other]) {
       await database.pool.query(
         "INSERT INTO owners(id,email,password_hash,record,created_at,updated_at,account_kind) VALUES($1,$2,'test-only',$3,now(),now(),'CUSTOMER')",
@@ -72,6 +91,37 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
   }, 60_000);
   afterAll(async () => {
     await cleanup?.();
+  });
+  it("counts Free and Pro resources and preserves campaign retries in the same company", async () => {
+    const client = await database.pool.connect();
+    const companyId = crypto.randomUUID();
+    try {
+      await client.query("BEGIN");
+      await client.query("CREATE TEMP TABLE workflows(owner_id uuid) ON COMMIT PRESERVE ROWS");
+      await client.query("CREATE TEMP TABLE marketing_campaigns(owner_id uuid, company_id uuid, idempotency_key text) ON COMMIT PRESERVE ROWS");
+      await client.query("CREATE TEMP TABLE workforce_runtime_tasks(owner_id uuid,id uuid,execution_lease_token uuid,execution_lease_expires_at timestamptz,status text) ON COMMIT PRESERVE ROWS");
+      await client.query("INSERT INTO workflows SELECT $1 FROM generate_series(1,3)",[owner]);
+      await client.query("INSERT INTO marketing_campaigns SELECT $1,$2,i::text FROM generate_series(1,5) i",[owner,companyId]);
+      await client.query("INSERT INTO workforce_runtime_tasks SELECT $1,gen_random_uuid(),gen_random_uuid(),now()+interval '1 hour','RUNNING' FROM generate_series(1,5)",[owner]);
+      const claim = () => checkWorkspaceLimit(client,owner,"agents",crypto.randomUUID());
+      await expect(claim()).rejects.toMatchObject({code:"WORKSPACE_LIMIT"});
+      await expect(checkWorkspaceLimit(client,owner,"workflows")).rejects.toMatchObject({code:"WORKSPACE_LIMIT"});
+      await expect(checkWorkspaceLimit(client,owner,"campaigns","6",companyId)).rejects.toMatchObject({code:"WORKSPACE_LIMIT"});
+      await expect(checkWorkspaceLimit(client,owner,"campaigns","1",companyId)).resolves.toBeUndefined();
+      await expect(checkWorkspaceLimit(client,owner,"campaigns","1",crypto.randomUUID())).rejects.toThrow();
+      await expect(checkWorkspaceLimit(client,other,"workflows")).resolves.toBeUndefined();
+      await client.query("UPDATE commercial_accounts SET record=jsonb_set(record,'{plan}',to_jsonb('PRO'::text)) WHERE owner_id=$1",[owner]);
+      await expect(claim()).resolves.toBeUndefined();
+      await expect(checkWorkspaceLimit(client,owner,"workflows")).resolves.toBeUndefined();
+      await expect(checkWorkspaceLimit(client,owner,"campaigns","6",companyId)).resolves.toBeUndefined();
+      await client.query("INSERT INTO workflows SELECT $1 FROM generate_series(1,7)",[owner]);
+      await client.query("INSERT INTO workforce_runtime_tasks SELECT $1,gen_random_uuid(),gen_random_uuid(),now()+interval '1 hour','RUNNING' FROM generate_series(1,10)",[owner]);
+      await expect(claim()).rejects.toMatchObject({code:"WORKSPACE_LIMIT"});
+      await expect(checkWorkspaceLimit(client,owner,"workflows")).rejects.toMatchObject({code:"WORKSPACE_LIMIT"});
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
   it("registers independent customers after existing accounts and denies private and administrator routes", async () => {
     const origin = "http://localhost:5173";
@@ -133,7 +183,31 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       ).toBe(403);
       expect(
         (await app.inject({ url: "/api/companies", headers: { cookie } })).statusCode,
-      ).toBe(403);
+      ).toBe(200);
+      for (const url of ["/api/tasks", "/api/voice", "/api/commands", "/api/workflows", "/api/agents/dashboard", "/api/marketing-campaigns", "/api/approvals", "/api/memory-studio", "/api/conversations", "/api/workspaces", "/api/engineering-deliveries", "/api/engineering-deliveries/projects", "/api/engineering-project-sessions"]) {
+        expect((await app.inject({url, headers: {cookie}})).statusCode, url).toBe(200);
+      }
+      for (const url of ["/api/devices", "/api/security/sessions", "/api/spatial/status"]) {
+        expect([403,404]).toContain((await app.inject({url, headers: {cookie}})).statusCode);
+      }
+      const token = (await app.inject({url:"/api/security/csrf", headers:{cookie}})).json<{token:string}>().token;
+      const headers = {cookie, origin, "x-csrf-token": token};
+      const draft = await app.inject({method:"POST", url:"/api/marketing-campaigns", headers, payload:{
+        idempotencyKey: crypto.randomUUID(), title:"Launch", productOrCompany:"Planner",
+        objectiveType:"MARKET_RESEARCH", channels:["WEB"], modelBudgetCredits:20,
+      }});
+      expect(draft.statusCode).toBe(200);
+      const campaignUrl = "/api/marketing-campaigns/" + draft.json<{id:string}>().id;
+      const detail = await app.inject({url:campaignUrl, headers});
+      expect(detail.statusCode).toBe(200);
+      expect(detail.json()).toMatchObject({campaign:{title:"Launch"}});
+      expect((await app.inject({method:"POST", url:campaignUrl + "/start", headers, payload:{}})).statusCode).toBe(403);
+      const other = await app.inject({method:"POST", url:"/api/commercial/register", headers:{origin}, remoteAddress:"127.0.0.2",
+        payload:{...payload,email:"other-campaign@example.test"}});
+      expect(other.statusCode).toBe(200);
+      const otherCookie = other.headers["set-cookie"];
+      const otherSession = (Array.isArray(otherCookie) ? otherCookie[0] : otherCookie)?.split(";")[0] ?? "";
+      expect((await app.inject({url:campaignUrl, headers:{cookie:otherSession}})).statusCode).toBe(404);
       expect(
         (
           await app.inject({
@@ -201,7 +275,7 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       boundary.assertSessionRoute(owner, "GET", "/api/commercial/onboarding"),
     ).resolves.toBeUndefined();
     await expect(
-      boundary.assertSessionRoute(owner, "GET", "/api/engineering-deliveries"),
+      boundary.assertSessionRoute(owner, "POST", "/api/engineering-deliveries"),
     ).rejects.toThrow();
     await expect(boundary.assertLegacyOwner(owner)).rejects.toThrow();
   });
@@ -290,5 +364,99 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
     expect((await plans.save(input)).version).toBe(1);
     await expect(plans.save(input)).rejects.toThrow();
     expect(await plans.list()).toHaveLength(2);
+  });
+  it("binds Free and Pro selection to the authenticated customer", async () => {
+    const origin = "http://localhost:5173";
+    const app = await buildApi({ corsOrigin: origin, privateNetworkRequired: false,
+      nodeEnvironment: "test", logger: false, database, commercialPreviewPro: true,
+      identityStore: new PostgresIdentityStore(database.pool), commercialSignupEnabled: true });
+    try {
+      await new CommercialPlanStore(database).save({
+        plan: "PRO", version: 1, enabled: true, entitlements: configuration,
+        monthlyPriceId: null, annualPriceId: null, usagePriceId: null,
+      });
+      const register = async (name: string) => {
+        const result = await app.inject({method:"POST", url:"/api/commercial/register", headers:{origin},
+          payload:{email: name+"@example.test",displayName:name,password: crypto.randomUUID()+"Aa!"}});
+        expect(result.statusCode).toBe(200);
+        const raw = result.headers["set-cookie"];
+        const cookie = (Array.isArray(raw) ? raw[0] : raw)?.split(";")[0] ?? "";
+        const token = (await app.inject({url:"/api/security/csrf",headers:{cookie}})).json<{token:string}>().token;
+        return {cookie,origin,"x-csrf-token":token};
+      };
+      const free = await register("Student");
+      const pro = await register("Developer");
+      const status = async (headers: typeof free) => (await app.inject({url:"/api/commercial/status",headers})).json<{account:{plan:string}}>().account.plan;
+      const preferences = {...initialOnboardingPreferences, stage:7, completed:true, customRole:"Engineer",
+        customObjective:"Plan releases",experience:"comfortable",firstObjective:"Review project milestones"};
+      const change = (selectedPlan:string,version:number) => app.inject({method:"PATCH",url:"/api/commercial/onboarding",
+        headers:pro,payload:{version,preferences,selectedPlan}});
+      expect((await change("BUSINESS",0)).statusCode).toBe(400);
+      expect((await change("PRO",0)).statusCode).toBe(200);
+      expect(await status(free)).toBe("FREE");
+      expect(await status(pro)).toBe("PRO");
+      for (const [plan, headers] of [["FREE", free], ["PRO", pro]] as const) {
+        const draft = await app.inject({method:"POST", url:"/api/marketing-campaigns", headers, payload:{
+          idempotencyKey: crypto.randomUUID(), title: plan + " campaign", productOrCompany:"Planner",
+          objectiveType:"MARKET_RESEARCH", channels:["WEB"], modelBudgetCredits:20,
+        }});
+        expect(draft.statusCode).toBe(200);
+        const id = draft.json<{id:string}>().id;
+        const list = await app.inject({url:"/api/marketing-campaigns", headers});
+        expect(list.json()).toMatchObject({campaigns:[{id, title:plan + " campaign"}]});
+        const detail = await app.inject({url:"/api/marketing-campaigns/" + id, headers});
+        expect(detail.json()).toMatchObject({campaign:{id, status:"DRAFT"}});
+      }
+      const pairing = (headers: typeof pro) => app.inject({
+        method: "POST", url: "/api/devices/pairing-intents", headers,
+      });
+      expect((await pairing(free)).statusCode).toBe(403);
+      expect((await pairing({...pro, "x-csrf-token": ""})).statusCode).toBe(403);
+      const intent = await pairing(pro);
+      expect(intent.statusCode).toBe(200);
+      const {pairingCode} = CreatePairingIntentResponseSchema.parse(intent.json());
+      const request = () => app.inject({method: "POST", url: "/api/devices/pairing-requests",
+        payload: {pairingCode, deviceType: "MAC_AGENT", deviceName: "Test Mac",
+          publicKey: {kty: "OKP", crv: "Ed25519", x: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}}});
+      const pending = await request();
+      expect(pending.statusCode).toBe(200);
+      const {deviceId, trustStatus} = pending.json<{deviceId: string; trustStatus: string}>();
+      expect(trustStatus).toBe("PENDING");
+      expect((await request()).statusCode).toBe(400);
+      for (const headers of [pro, free]) {
+        expect((await app.inject({method:"POST", headers, url: `/api/devices/${deviceId}/approve`})).statusCode).toBe(403);
+      }
+      for (const url of ["/api/spatial","/api/command-studio"]) {
+        expect((await app.inject({url, headers: free})).statusCode, url).toBe(403);
+        expect((await app.inject({url, headers: pro})).statusCode, url).toBe(200);
+      }
+      for(const headers of [free,pro]) {
+        expect((await app.inject({url:"/api/tasks",headers})).statusCode).toBe(200);
+        expect((await app.inject({url:"/api/commercial/admin/accounts",headers})).statusCode).toBe(403);
+      }
+      expect((await change("FREE",0)).statusCode).toBe(409);
+      expect(await status(pro)).toBe("PRO");
+      const profile = () => app.inject({url:"/api/commercial/onboarding", headers:pro});
+      const before = (await profile()).json<unknown>();
+      const switchPlan = (payload: Record<string, string>, headers = pro) =>
+        app.inject({method:"PATCH", url:"/api/commercial/preview-plan", headers, payload});
+      const downgrade = {current:"PRO", target:"FREE"};
+      expect((await switchPlan(downgrade, {cookie:pro.cookie, origin, "x-csrf-token":""})).statusCode).toBe(403);
+      expect((await switchPlan({...downgrade, ownerId:owner})).statusCode).toBe(400);
+      expect((await switchPlan({current:"FREE",target:"BUSINESS"})).statusCode).toBe(400);
+      expect((await switchPlan({current:"FREE",target:"PRO"},free)).statusCode).toBe(403);
+      expect((await switchPlan(downgrade)).statusCode).toBe(200);
+      expect(await status(pro)).toBe("FREE");
+      expect((await pairing(pro)).statusCode).toBe(403);
+      expect((await app.inject({url:"/api/spatial", headers:pro})).statusCode).toBe(403);
+      expect((await switchPlan(downgrade)).statusCode).toBe(409);
+      expect((await switchPlan({current:"FREE", target:"PRO"})).statusCode).toBe(200);
+      expect(await status(pro)).toBe("PRO");
+      expect((await profile()).json<unknown>()).toEqual(before);
+      expect((await change("FREE",1)).statusCode).toBe(200);
+      expect(await status(pro)).toBe("FREE");
+      expect((await app.inject({url:"/api/spatial",headers:pro})).statusCode).toBe(403);
+
+    } finally { await app.close(); }
   });
 });

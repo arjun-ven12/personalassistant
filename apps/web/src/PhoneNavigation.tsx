@@ -65,6 +65,7 @@ export function PhoneNavigation({
   pending,
   logout,
   spatial,
+  showSpatial = true,
   spatialBusy,
 }: {
   pages: { path: string; label: string; icon: LucideIcon; section: string }[];
@@ -74,6 +75,7 @@ export function PhoneNavigation({
   pending: number | undefined;
   logout: () => Promise<void>;
   spatial: () => void;
+  showSpatial?: boolean;
   spatialBusy: boolean;
 }) {
   const sheet = useRef<HTMLDialogElement>(null);
@@ -158,6 +160,7 @@ export function PhoneNavigation({
         {dock.map(([path, label, Icon]) => (
           <button
             key={path}
+            data-tour-nav={path}
             aria-current={pathname === path ? "page" : undefined}
             onClick={() => visit(path)}
           >
@@ -168,6 +171,7 @@ export function PhoneNavigation({
         ))}
         <button
           aria-haspopup="dialog"
+          data-tour-nav="more"
           aria-current={!dock.some(([path]) => pathname === path) ? "page" : undefined}
           onClick={() => sheet.current?.showModal()}
         >
@@ -212,7 +216,7 @@ export function PhoneNavigation({
           {!query && (
             <>
               <h3>Controls</h3>
-              <button
+              {showSpatial && <button
                 disabled={spatialBusy}
                 onClick={() => {
                   sheet.current?.close();
@@ -221,7 +225,7 @@ export function PhoneNavigation({
               >
                 <Sparkles size={19} />
                 Spatial mode
-              </button>
+              </button>}
               <button onClick={() => void logout()}>
                 <LogOut size={19} />
                 Log out

@@ -1,3 +1,7 @@
+import { BrowserLogin } from "../integrations/browser-login.js";
+import { ConnectionListSchema, ConnectionRequestSchema, ConnectionResultSchema, connectionProviders } from "@alexa-control/shared";
+import { ApplicationConnections } from "../integrations/application-connections.js";
+import { ApiSecurityError } from "../identity/errors.js";
 import {
   IntegrationCapabilityListResponseSchema,
   IntegrationDashboardResponseSchema,
@@ -35,6 +39,7 @@ const BusinessWebhookParametersSchema = z.object({ ownerId: z.string().uuid(), c
 export const registerIntegrationRoutes = (
   app: FastifyInstance,
   context: ApiRouteContext,
+  preview = false,
 ) => {
   installCompanyRouteGuard(
     app,
@@ -42,6 +47,68 @@ export const registerIntegrationRoutes = (
     context,
     ["/api/integrations/business/webhooks/"],
   );
+  const connections=new ApplicationConnections(context.integrations);
+  const login=preview?new BrowserLogin(process.env):undefined;
+  app.addHook("onClose",(_app,done)=>{login?.close();done();});
+  const resolve=async(request:Parameters<typeof context.companyContext.get>[0])=>{
+    const identity=context.security.getIdentity(request);
+    const company=context.companyContext.get(request);
+    const ownerId=identity.user.id;
+    if(company.ownerId!==ownerId || !context.commercialBoundary)
+      throw new ApiSecurityError(403,"CONNECTION_DENIED","Workspace access unavailable.");
+    const permitted=await context.commercialBoundary.connectionAccess(ownerId,preview);
+    return {identity,allowed:connectionProviders.filter(id=>permitted.includes(id)),
+      scope:{ownerId,companyId:company.companyId,sessionId:identity.session.id,requestId:request.id,ipAddress:request.ip}};
+  };
+  app.get("/api/integrations/connections",{preHandler:[context.security.requireAuthentication]},async(request,reply)=>{
+    reply.header("Cache-Control","no-store");
+    const {scope,allowed}=await resolve(request);
+    return ConnectionListSchema.parse({stopped:await context.emergencyStopActive(),connections:(await connections.list(scope,allowed)).map(item=>({...item,browserSignIn:login?.available(item.provider)??false}))});
+  });
+  app.post("/api/integrations/connections",{
+    preHandler:[context.security.requireAuthentication,context.security.requireTrustedOrigin,context.security.requireCsrf],
+    bodyLimit:24576,config:{rateLimit:{max:20,timeWindow:60000}},
+  },async(request,reply)=>{
+    reply.header("Cache-Control","no-store");
+    const {scope,allowed,identity}=await resolve(request);
+    const parsed=ConnectionRequestSchema.safeParse(request.body);
+    if(!parsed.success)throw new ApiSecurityError(400,"INVALID_CONNECTION","Check all required fields and permissions.");
+    const action=parsed.data;
+    if(action.operation!=="disconnect" && await context.emergencyStopActive())
+      throw new ApiSecurityError(403,"EMERGENCY_STOP","Emergency stop is active.");
+    if(action.operation==="connect" || action.operation==="signin" || "requestId" in action)
+      await context.securityState.consumeGrant(identity,"modify_security_settings");
+    try {
+      const loginKey=[scope.ownerId,scope.companyId,scope.sessionId,"provider" in action?action.provider:""].join(":");
+      if(action.operation==="connect" || action.operation==="disconnect")login?.cancel(loginKey);
+      if(action.operation==="signin"){
+        if(!login || !allowed.includes(action.provider) || request.ip!=="127.0.0.1")
+          throw new ApiSecurityError(403,"SIGN_IN_UNAVAILABLE","Browser sign-in requires a configured local provider.");
+        const company=context.companyContext.get(request);
+        const recheck=async()=>{
+          const session=await context.identity.store.findSessionById(scope.sessionId);
+          if(!session || session.userId!==scope.ownerId || session.revokedAt ||
+            Date.parse(session.idleExpiresAt)<=Date.now() || Date.parse(session.absoluteExpiresAt)<=Date.now() ||
+            await context.emergencyStopActive() ||
+            !(await context.commercialBoundary?.connectionAccess(scope.ownerId,preview))?.includes(action.provider))
+            throw new ApiSecurityError(403,"CONNECTION_DENIED","The connection permission expired.");
+          await context.companies.resolveOwner(scope.ownerId,scope.companyId,scope.requestId,"OPERATE");
+        };
+        const url=await login.start(loginKey,action,grant=>companyScope.run(company,async()=>{
+          await recheck();
+          const {expires,region,...credential}=grant;
+          const input=ConnectionRequestSchema.parse({operation:"connect",provider:action.provider,...credential});
+          if(input.operation!=="connect")throw new Error("Invalid connection.");
+          await connections.run(scope,input,allowed,{expires,...(region?{region}:{}),recheck});
+        }));
+        return ConnectionResultSchema.parse({message:"Approve access in the provider window.",url});
+      }
+      return ConnectionResultSchema.parse({message:await connections.run(scope,action,allowed)});
+    }catch(error){
+      if(error instanceof ApiSecurityError)throw error;
+      throw new ApiSecurityError(422,"CONNECTION_FAILED","The provider did not verify the connection. Check access and try again.");
+    }
+  });
   app.get(
     "/api/integrations/business/dashboard",
     { preHandler: [context.security.requireAuthentication] },

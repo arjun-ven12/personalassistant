@@ -97,7 +97,10 @@ export const registerWorkflowRoutes = (
       const identity = context.security.getIdentity(request);
       const { workflowId } = WorkflowParametersSchema.parse(request.params);
       return WorkflowResponseSchema.parse(
-        await context.workflows.advance(identity.user.id, workflowId),
+        await context.workflows.advance(identity.user.id, workflowId,
+          await context.agents.customerInference?.applies(identity.user.id)
+            ? {agents: context.agents, requestId: request.id, ipAddress: request.ip}
+            : undefined),
       );
     },
   );

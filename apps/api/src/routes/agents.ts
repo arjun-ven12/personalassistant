@@ -1,3 +1,4 @@
+import { ApiSecurityError } from "../identity/errors.js";
 import {
   AgentConsensusListResponseSchema,
   AgentConsensusResponseSchema,
@@ -81,13 +82,20 @@ export const registerAgentRoutes = (app: FastifyInstance, context: ApiRouteConte
     },
     async (request) => {
       const identity = context.security.getIdentity(request);
+      const customer = await context.agents.customerInference?.applies(identity.user.id);
+      if (customer && await context.emergencyStopActive()) {
+        throw new ApiSecurityError(403, "EMERGENCY_STOP", "Emergency stop is active.");
+      }
+      const input = {
+        ownerId: identity.user.id,
+        body: request.body,
+        requestId: request.id,
+        ipAddress: request.ip,
+      };
       return AgentTaskResponseSchema.parse(
-        await context.agents.assignTask({
-          ownerId: identity.user.id,
-          body: request.body,
-          requestId: request.id,
-          ipAddress: request.ip,
-        }),
+        customer
+          ? await context.agents.runTextAssignment({...input, sessionId: identity.session.id})
+          : await context.agents.assignTask(input),
       );
     },
   );

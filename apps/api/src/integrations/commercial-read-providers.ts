@@ -242,7 +242,7 @@ export class GoogleAdsTestProvider extends ReadProviderBase implements AdsProvid
       const query = `SELECT campaign.id, campaign.name, campaign.status, metrics.cost_micros, metrics.conversions FROM campaign${where} LIMIT ${"limit" in action ? action.limit : 25}`;
       const body = await bearer(
         this.fetcher,
-        `https://googleads.googleapis.com/v19/customers/${credential.customerId}/googleAds:searchStream`,
+        `https://googleads.googleapis.com/v25/customers/${credential.customerId}/googleAds:searchStream`,
         token(context),
         { method: "POST", body: JSON.stringify({ query }) },
         { "developer-token": credential.developerToken },

@@ -1,3 +1,9 @@
+import { CommercialUsageService } from "./commercial/usage.js";
+import { ModelConnections } from "./commercial/model-connections.js";
+import { registerCompute } from "./routes/compute.js";
+import { registerModelConnections } from "./routes/model-connections.js";
+import { CustomerAgentInference } from "./commercial/agent-inference.js";
+import { CommercialEngineering } from "./commercial/engineering.js";
 import { CommercialAccessBoundary } from "./commercial/access-boundary.js";
 import { registerCommercialRoutes } from "./routes/commercial.js";
 import { McpLocalService } from "./mcp/service.js";
@@ -655,6 +661,10 @@ export interface BuildApiOptions {
   workers?: WorkerService;
   infrastructureOptions?: InfrastructureServiceOptions;
   database?: PostgresDatabase;
+  customerLocalInference?: boolean;
+  computeLocalPreviewOnly?: boolean;
+  customerEngineeringHome?: string;
+  commercialPreviewPro?: boolean;
   commercialSignupEnabled?: boolean;
   commercialAdminOwnerId?: string;
   paddleSandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string };
@@ -817,6 +827,10 @@ export const buildApi = async ({
     vectorDimensions: 1536,
   },
   database,
+  customerLocalInference = false,
+  computeLocalPreviewOnly = false,
+  customerEngineeringHome,
+  commercialPreviewPro = false,
   commercialSignupEnabled = false,
   commercialAdminOwnerId,
   paddleSandbox,
@@ -859,6 +873,7 @@ export const buildApi = async ({
     maxRepositoryScanResultBytes: 4_194_304,
   },
 }: BuildApiOptions): Promise<FastifyInstance> => {
+  if (computeLocalPreviewOnly && (nodeEnvironment === "production" || !customerLocalInference || !commercialPreviewPro || paddleSandbox || readOnlyExecutionEnabled || ec2EngineeringConfigurations.length || railwayEngineeringConfigurations.length || businessProviders.length)) throw new Error("LOCAL_COMPUTE_PREVIEW_CONFIGURATION_DENIED");
   const resolvedAgentEconomyStore =
     agentEconomyStore ??
     (database
@@ -897,7 +912,7 @@ export const buildApi = async ({
   const resolvedMarketingStore =
     marketingStore ??
     (database
-      ? new PostgresMarketingStore(database.pool)
+      ? new PostgresMarketingStore(database.pool, database.transaction)
       : new InMemoryMarketingStore());
   const economicAuthority =
     aiEconomics ??
@@ -928,7 +943,11 @@ export const buildApi = async ({
   aiRuntime.requirePaidInferenceAuthorization(async ({ ownerId, reservationId }) =>
     Boolean(await economicAuthority.verifyActiveReservation(ownerId, reservationId)),
   );
-  const commercialBoundary = database ? new CommercialAccessBoundary(database) : undefined;
+  const engineeringHome = customerLocalInference && commercialPreviewPro && readOnlyExecutionEnabled &&
+    privateNetworkRequired &&
+    serverExecutionSigner && (nodeEnvironment === "test" || nodeEnvironment === "development")
+    ? customerEngineeringHome : undefined;
+  const commercialBoundary = database ? new CommercialAccessBoundary(database, engineeringHome) : undefined;
   const canonicalRouter =
     aiRouter ?? new AIRouterService(aiRuntime, economicAuthority, cognitiveContext);
   const benchmarkAuthority =
@@ -1481,6 +1500,16 @@ export const buildApi = async ({
       await active?.catch(() => undefined);
     });
   }
+  const localCustomerAI = customerLocalInference && (nodeEnvironment === "test" || nodeEnvironment === "development");
+  const modelConnections = new ModelConnections(localCustomerAI, async (sessionId, ownerId) => {
+    const session = await identityStore.findSessionById(sessionId);
+    return !!session && session.userId === ownerId && !session.revokedAt &&
+      Date.parse(session.expiresAt) > Date.now() && Date.parse(session.idleExpiresAt) > Date.now();
+  }, database ? new CommercialUsageService(database) : undefined);
+  const customerInference = database && commercialBoundary ? new CustomerAgentInference(database, commercialBoundary,
+    localCustomerAI, () => agentOs, modelConnections, async () => (await governanceStore.getSecurityState()).emergencyStopActive) : undefined;
+  const commercialEngineering = commercialBoundary && engineeringHome
+    ? new CommercialEngineering(commercialBoundary, identityStore, registry, companies) : undefined;
   const executions = new ExecutionService(
     executionStore,
     identityStore,
@@ -1566,12 +1595,29 @@ export const buildApi = async ({
     governanceAudit,
     now,
   );
-  const agents = new AgentRegistryService(
+  const agents: AgentRegistryService = new AgentRegistryService(
     agentStore,
     governanceAudit,
     now,
     agentFactory,
+    customerInference,
   );
+  if (commercialEngineering && customerInference) {
+    executions.customerEngineering = commercialEngineering;
+    canonicalRouter.customerEngineering = async scope => {
+      if (await commercialBoundary?.accountKind(scope.ownerId) === "PRIVATE_OWNER") return undefined;
+      const delivery = await resolvedEngineeringDeliveryStore.findByObjective(scope.ownerId, scope.companyId, scope.objectiveId);
+      if (!delivery || (delivery.sharing && delivery.projectMode !== "NEW"))
+        throw new Error("Engineering project authority is unavailable.");
+      const route = await customerInference.engineeringProvider(scope.ownerId, scope.companyId, delivery.sharing, scope.objectiveId);
+      if (route) {
+        await commercialEngineering.checkDevice(scope.ownerId);
+        if (!await resolvedEngineeringOrchestrationStore.findObjective(scope.ownerId, scope.companyId, scope.objectiveId))
+          throw new Error("Engineering objective is unavailable.");
+      }
+      return route;
+    };
+  }
   const signedEngineeringGateway = new SignedExecutionEngineeringGateway(
     executions,
     executionStore,
@@ -3245,6 +3291,8 @@ export const buildApi = async ({
       : {}),
     deploymentMode,
     identity,
+    ...(commercialEngineering ? { commercialEngineering } : {}),
+    ...(commercialBoundary ? { commercialBoundary } : {}),
     ...(commercialBoundary ? { assertLegacyOwner: (ownerId: string) => commercialBoundary.assertLegacyOwner(ownerId) } : {}),
     security,
     companies,
@@ -3489,6 +3537,10 @@ export const buildApi = async ({
       request.log.warn(logPayload, "request denied");
     }
 
+    if (isSecurityError && ["LOCAL_COMPUTE_DENIED", "COMMERCIAL_USAGE_DENIED"].includes(code)) {
+      const identity = security.getIdentity(request);
+      await governanceAudit({ eventType: "POLICY_DENIED", ownerId: identity.user.id, ipAddress: request.ip, requestId: request.id, outcome: "DENIED", reason: code });
+    }
     if (isExecutionError && request.url.startsWith("/api/agent/execution")) {
       const envelope = SignedCommandEnvelopeSchema.safeParse(request.body);
       const device = envelope.success
@@ -3624,7 +3676,9 @@ export const buildApi = async ({
   }
   registerDocumentRoutes(app, context, documentService);
   registerAuthRoutes(app, context);
-  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox, commercialSignupEnabled);
+  if (database && commercialBoundary) registerCompute(app,context,database,nodeEnvironment==="test" || (nodeEnvironment==="development" && commercialPreviewPro), localCustomerAI);
+  if (database && commercialBoundary) registerModelConnections(app, context, modelConnections, localCustomerAI, computeLocalPreviewOnly);
+  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox, commercialSignupEnabled, commercialPreviewPro && (nodeEnvironment === "development" || nodeEnvironment === "test"), computeLocalPreviewOnly);
   registerCompanyRoutes(app, context);
   registerCompanyDataRoutes(app, context);
   registerPortfolioRoutes(app, context);
@@ -3656,7 +3710,7 @@ export const buildApi = async ({
   registerPatchRoutes(app, context);
   registerValidationRoutes(app, context);
   registerWorkflowRoutes(app, context);
-  registerIntegrationRoutes(app, context);
+  registerIntegrationRoutes(app, context, commercialPreviewPro && localCustomerAI && !computeLocalPreviewOnly);
   registerAgentRoutes(app, context);
   registerAgentOsRoutes(app, context);
   registerExternalHarvestRoutes(app, context);

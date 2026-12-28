@@ -172,11 +172,6 @@ const pageTargets = [
   { path: "/security?tab=policies", label: "Policies", aliases: ["policy"] },
   { path: "/devices", label: "Devices", aliases: ["trusted devices"] },
   { path: "/applications?tab=capabilities", label: "Desktop", aliases: ["desktop control"] },
-  {
-    path: "/applications?tab=adapters",
-    label: "Application Intelligence",
-    aliases: ["app intelligence", "application intelligence center"],
-  },
   { path: "/applications", label: "Applications", aliases: ["apps"] },
   { path: "/workspace", label: "Workspaces", aliases: ["workspace"] },
   { path: "/engineering?tab=inspection", label: "Read-only tools", aliases: ["tools"] },

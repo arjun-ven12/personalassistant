@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 export const IntegrationProviderSchema = z.enum([
+  "figma",
+  "instagram",
+  "mailchimp",
   "mcp_local",
   "github",
   "jira",

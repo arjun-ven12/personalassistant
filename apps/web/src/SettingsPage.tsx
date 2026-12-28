@@ -1,9 +1,18 @@
+import { CloudCompute } from "./CloudCompute.js";
+import { ModelConnections } from "./ModelConnections.js";
+import { ArrowUpRight, ChevronRight, Laptop, Sparkles, Compass, UserRound } from "lucide-react";
+import "./account-settings.css";
 import { CommercialSettings } from "./CommercialSettings.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ApiClient } from "./api.js";
 
-export const SettingsPage = ({ apiClient, onPersonalise }: { apiClient: ApiClient; onPersonalise?: () => void }) => {
+export const SettingsPage = ({ apiClient, onPersonalise, email, onReplay }: {
+  apiClient: ApiClient;
+  onPersonalise?: () => void;
+  email?: string;
+  onReplay?: (() => void) | undefined;
+}) => {
   const queryClient = useQueryClient();
   const sessions = useQuery({
     queryKey: ["sessions"],
@@ -20,16 +29,35 @@ export const SettingsPage = ({ apiClient, onPersonalise }: { apiClient: ApiClien
   });
 
   return (
-    <section className="placeholder-page wide-page" aria-labelledby="settings-heading">
-      <p className="eyebrow">Identity settings</p>
-      <h1 id="settings-heading">Account settings</h1>
-      <CommercialSettings apiClient={apiClient} />
-      <h2>Sessions</h2>
-      {onPersonalise && <button type="button" className="text-button" onClick={onPersonalise}>Personalise Athena workspace</button>}
-      <p>Sessions expire automatically and can be revoked immediately.</p>
-      <div className="session-list">
+    <section className="account-settings" aria-labelledby="settings-heading">
+      <header className="account-header">
+        <span className="account-avatar">{email ? email[0]?.toUpperCase() : <UserRound />}</span>
+        <div><h1 id="settings-heading">Account settings</h1>{email && <p>{email}</p>}</div>
+      </header>
+      <CloudCompute apiClient={apiClient}/>
+      <div className="account-grid">
+        <CommercialSettings apiClient={apiClient} />
+        <ModelConnections apiClient={apiClient} mode="settings"/>
+        <section className="account-panel account-preferences">
+          <h2>Workspace</h2>
+          {onPersonalise && <button type="button" onClick={onPersonalise}>
+            <Sparkles size={19}/><span>Personalise Athena<small>Roles, goals and AI experience</small></span><ChevronRight size={16}/>
+          </button>}
+          <a href="/skills"><Compass size={19}/><span>Skills<small>Learned capabilities and health</small></span><ArrowUpRight size={16}/></a>
+          {onReplay && <button type="button" onClick={onReplay}>
+            <UserRound size={19}/><span>Replay tour<small>Explore your workspace</small></span><ChevronRight size={16}/>
+          </button>}
+        </section>
+      </div>
+      <section className="account-panel account-sessions">
+        <h2>Sessions</h2>
+        <p>Revoke a session to sign out that device immediately.</p>
+        {sessions.isPending && <p>Loading sessions…</p>}
+        {sessions.isError && <p role="alert">Sessions unavailable. <button onClick={() => void sessions.refetch()}>Retry</button></p>}
+        {revoke.isError && <p role="alert">Could not revoke the session. Try again.</p>}
         {sessions.data?.map((session) => (
           <article key={session.id}>
+            <Laptop size={21} />
             <div>
               <strong>{session.current ? "Current session" : "Session"}</strong>
               <span>{session.ipAddress}</span>
@@ -42,7 +70,8 @@ export const SettingsPage = ({ apiClient, onPersonalise }: { apiClient: ApiClien
               <span className="trust-pill trust-revoked">REVOKED</span>
             ) : (
               <button
-                className="danger-button"
+                disabled={revoke.isPending}
+                className="session-revoke"
                 onClick={() => revoke.mutate(session.id)}
                 type="button"
               >
@@ -51,7 +80,7 @@ export const SettingsPage = ({ apiClient, onPersonalise }: { apiClient: ApiClien
             )}
           </article>
         ))}
-      </div>
+      </section>
     </section>
   );
 };

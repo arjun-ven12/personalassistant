@@ -11,6 +11,7 @@ export const CsrfTokenResponseSchema = z
 
 export const RecentAuthPurposeSchema = z.enum([
   "approve_high_risk_action",
+  "approve_engineering_device",
   "modify_security_settings",
   "revoke_trusted_device",
   "generate_recovery_codes",

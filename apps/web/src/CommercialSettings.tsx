@@ -1,3 +1,4 @@
+import { Layers, ChevronDown } from "lucide-react";
 import { BusinessEnquiry, CommercialAccountAdmin } from "./BusinessEnquiry.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -40,6 +41,17 @@ export function CommercialSettings({ apiClient }: { apiClient: ApiClient }) {
     queryKey: ["commercial-status"],
     queryFn: apiClient.getCommercialStatus,
     retry: false,
+  });
+  const [confirming, setConfirming] = useState(false);
+  const switchPlan = useMutation({
+    mutationFn: apiClient.changePreviewPlan,
+    onSuccess: async () => {
+      setConfirming(false);
+      await client.invalidateQueries({ queryKey: ["commercial-status"] });
+    },
+    onError: async () => {
+      await client.invalidateQueries({ queryKey: ["commercial-status"] });
+    },
   });
   const [plan, setPlan] = useState<ProductPlanConfiguration | null>(null);
   const [password, setPassword] = useState("");
@@ -107,35 +119,71 @@ export function CommercialSettings({ apiClient }: { apiClient: ApiClient }) {
         </p>
       </section>
     );
+  const account = status.data.account;
+  const current = account?.plan;
+  const target = current === "PRO" ? "FREE" : "PRO";
+  const eligible = status.data.previewPro && account?.state === "ACTIVE" &&
+    !account.validUntil && !account.featureOverrides.length &&
+    (current === "FREE" || (current === "PRO" && account.source === "PROMOTION"));
   return (
-    <section className="session-list">
+    <section className="account-panel account-product">
       <h2>Product access</h2>
-      <article>
+      <div className="account-plan">
+        <span className="account-plan-icon"><Layers size={22}/></span>
         <div>
-          <strong>{status.data.account?.plan ?? "Private workspace"}</strong>
-          <span>{status.data.role.replaceAll("_", " ")}</span>
-          <span>{status.data.account?.state ?? "Existing Athena owner account"}</span>
+          <strong>{status.data.account ? "Athena " + status.data.account.plan.toLowerCase().replace(/^./, c => c.toUpperCase()) : "Private workspace"}</strong>
+          <small>{status.data.account?.state === "ACTIVE" ? "Active plan" : status.data.account?.state ?? "Owner account"}</small>
         </div>
-        <small>
-          {status.data.availableUnits === null
-            ? "Commercial billing is not configured."
-            : `${status.data.availableUnits.toLocaleString()} available product units`}
-        </small>
-      </article>
-      {status.data.effectiveEntitlements && (
-        <article>
-          <div>
-            <strong>Current allowances</strong>
-            {Object.entries(status.data.effectiveEntitlements.limits).map(
-              ([name, value]) => (
-                <span key={name}>
-                  {name}: {value.toLocaleString()}
-                </span>
-              ),
-            )}
-          </div>
-        </article>
+        {status.data.availableUnits !== null && <div className="account-units">
+          <strong>{status.data.availableUnits.toLocaleString()}</strong>
+          <small>Units available</small>
+        </div>}
+      </div>
+      {eligible && (current === "FREE" || current === "PRO") && (
+        <div className="account-switch">
+          {confirming ? <>
+            <p>{target === "PRO"
+              ? "Pro preview includes higher limits and access to Demonstrations and Spatial. No payment required."
+              : "Free limits apply immediately. You’ll lose access to Pro features. Your saved work and preferences stay intact."}</p>
+            <div>
+              <button type="button" disabled={switchPlan.isPending} onClick={() => setConfirming(false)}>Cancel</button>
+              <button type="button" disabled={switchPlan.isPending}
+                onClick={() => switchPlan.mutate({current,target})}>
+                {switchPlan.isPending ? "Switching…" : target === "PRO" ? "Confirm upgrade" : "Confirm downgrade"}
+              </button>
+            </div>
+          </> : <button type="button" disabled={switchPlan.isPending} onClick={() => {
+            switchPlan.reset();
+            setConfirming(true);
+          }}>{target === "PRO" ? "Upgrade to Pro" : "Downgrade to Free"}</button>}
+          {switchPlan.isError && <p role="alert">{switchPlan.error.message}</p>}
+          {switchPlan.isSuccess && <p role="status">Plan changed successfully.</p>}
+        </div>
       )}
+      {status.data.effectiveEntitlements && <details className="account-disclosure" open>
+        <summary>Current allowances <ChevronDown size={16}/></summary>
+        <dl className="account-allowances">
+          {Object.entries(status.data.effectiveEntitlements.limits).map(([key, value]) => (
+            <div key={key}>
+              <dt>{({
+                dailyUnits: "Daily units", monthlyUnits: "Monthly units", agentConcurrency: "Concurrent agents",
+                workflowSteps: "Steps per workflow", automationRunsPerDay: "Daily automations",
+                storageBytes: "Storage (bytes)", projects: "Projects", priority: "Priority",
+              } as Record<string,string>)[key] ?? key}</dt>
+              <dd>{value.toLocaleString()}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>}
+      {status.data.account && <details className="account-disclosure">
+        <summary>Compare plans <ChevronDown size={16}/></summary>
+        <div className="account-comparison">
+          <div><h3>Free</h3><p>5 active agents, 3 workflows and 5 campaigns.</p></div>
+          <div><h3>Pro</h3><p>15 active agents, 10 workflows, demonstrations, activity and spatial tools.</p></div>
+          <div><h3>Business</h3><p>Company management, services and agent experiments by agreement.</p></div>
+        </div>
+        <p>Plan targets are under review. Your current allowances appear above.</p>
+      </details>}
       {status.data.checkoutAvailable && (
         <section className="commercial-admin">
           <h3>Sandbox billing</h3>

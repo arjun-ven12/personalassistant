@@ -108,6 +108,7 @@ export const CommandsPage = ({ apiClient }: { apiClient: ApiClient }) => {
         <h2>
           <BrainCircuit size={18} /> Universal command parser
         </h2>
+        {submitCommand.isError && <p role="alert">{submitCommand.error.message}</p>}
         <form className="policy-form" onSubmit={submit}>
           <label>
             Natural-language request
@@ -185,6 +186,8 @@ export const CommandsPage = ({ apiClient }: { apiClient: ApiClient }) => {
             </p>
             <h3>{latest.command.command.action}</h3>
             <p>{latest.plan.summary}</p>
+            {latest.analysis && <section aria-label="Agent analysis"><h4>Planning agent · Text result</h4>
+              <p style={{whiteSpace:"pre-wrap"}}>{latest.analysis}</p></section>}
             <small>
               Approval: {latest.command.command.approvalLevel} · Private network:{" "}
               {latest.command.privateNetworkRequired ? "required" : "not required"} ·

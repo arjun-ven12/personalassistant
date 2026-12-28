@@ -212,6 +212,7 @@ export const TasksPage = ({ apiClient }: { apiClient: ApiClient }) => {
           <article className="status-card">
             <span>Runs</span>
             <strong>{data?.runs.length ?? 0}</strong>
+            {triggerTask.isError && <p role="alert">{triggerTask.error.message}</p>}
             <small>{data?.runs[0]?.outcome ?? "No runs queued yet"}</small>
           </article>
           <article className="status-card">

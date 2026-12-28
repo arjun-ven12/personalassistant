@@ -37,6 +37,9 @@ private data class PendingApprovalStepUp(val approvalId: String, val challenge: 
 
 data class AlexaUiState(
   val screen: AlexaScreenState = AlexaScreenState.Checking,
+  val compute: com.google.gson.JsonObject? = null,
+  val computeError: Boolean = false,
+  val computeBusy: Boolean = false,
   val commercialStatus: CommercialStatus? = null,
   val onboarding: OnboardingProfile? = null,
   val onboardingBusy: Boolean = false,
@@ -324,6 +327,18 @@ class AlexaViewModel(
       onSuccess = { if (canPersonalise()) mutableState.value = mutableState.value.copy(onboarding = it, onboardingBusy = false) },
       onFailure = { mutableState.value = mutableState.value.copy(onboardingBusy = false, onboardingError = "Could not load account preferences. Try again.") },
     )
+  }
+  fun closeCompute() { mutableState.value = mutableState.value.copy(compute=null,computeError=false) }
+  fun openCompute(input: com.google.gson.JsonObject? = null) = viewModelScope.launch {
+    val before=mutableState.value
+    if (before.computeBusy || before.screen !in listOf(AlexaScreenState.Shell,AlexaScreenState.Commercial)) return@launch
+    val busy=before.copy(computeBusy=true,computeError=false)
+    mutableState.value=busy
+    val result=if(input==null) repository.compute() else repository.saveCompute(input)
+    val now=mutableState.value
+    if(now.computeBusy) mutableState.value=now.copy(computeBusy=false,
+      compute=if(now.companies?.currentCompany?.id==before.companies?.currentCompany?.id) result.getOrNull() ?: before.compute else null,
+      computeError=result.isFailure)
   }
   fun closeOnboarding() { if (!mutableState.value.onboardingBusy) mutableState.value = mutableState.value.copy(onboarding = null, onboardingError = null) }
   fun consumeOnboardingObjective() { mutableState.value = mutableState.value.copy(onboardingObjective = null) }

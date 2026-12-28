@@ -36,6 +36,7 @@ export * from "./human-understanding.js";
 export * from "./personality-corpus.js";
 export * from "./personal-knowledge-graph.js";
 export * from "./integrations.js";
+export * from "./application-connections.js";
 export * from "./business-operations.js";
 export * from "./business-os.js";
 export * from "./cloud-runtime.js";
@@ -99,3 +100,5 @@ export * from "./documents.js";
 export * from "./mcp.js";
 
 export * from "./commercial.js";
+export * from "./workspace-access.js";
+export * from "./compute.js";

@@ -455,6 +455,18 @@ describe("ExternalHarvestService", () => {
     expect(summary.nodes.find((node) => node.id === "agents")?.value).toBe("111 registered");
   });
 
+  it("keeps process-wide inference counters out of an account summary", async () => {
+    const router = canonicalDelegationRouter();
+    const activity = vi.spyOn(router, "activity").mockReturnValue([]);
+    const metrics = vi.spyOn(router, "metrics");
+    const { ownerId, service } = setup({ aiRouter: router });
+    const summary = await service.brainSummary(ownerId);
+    expect(activity).toHaveBeenCalledWith(ownerId);
+    expect(metrics).not.toHaveBeenCalled();
+    expect(summary.observability.aiRequired).toBe(0);
+    expect(summary.observability.aiAverageLatencyMs).toBeNull();
+  });
+
   it("builds the brain summary from live Alexa-owned state", async () => {
     const { ownerId, service } = setup();
     const summary = await service.brainSummary(ownerId);

@@ -1,4 +1,6 @@
-import { CommercialAccountAdminViewSchema, SandboxBillingBindingRequestSchema, PaymentCustomerBindingSchema, type SandboxBillingBindingRequest, CommercialSignupStatusSchema, CommercialAccountConfigurationSchema, BusinessEnquiryRequestSchema, BusinessEnquiryReceiptSchema, type CommercialAccountConfiguration, type BusinessEnquiryRequest, CommercialStatusSchema, SandboxCheckoutRequestSchema, SandboxCheckoutResponseSchema, ProductPlanConfigurationSchema, type ProductPlanConfiguration, OnboardingProfileSchema, OnboardingUpdateSchema, type OnboardingPreferences } from "@alexa-control/shared";
+import { LabCommand, ComputeView, ComputeChange } from "@alexa-control/shared";
+import { ConnectionListSchema, ConnectionResultSchema, type ConnectionRequest } from "@alexa-control/shared";
+import { CommercialAccountAdminViewSchema, SandboxBillingBindingRequestSchema, PaymentCustomerBindingSchema, type SandboxBillingBindingRequest, CommercialSignupStatusSchema, CommercialAccountConfigurationSchema, BusinessEnquiryRequestSchema, BusinessEnquiryReceiptSchema, type CommercialAccountConfiguration, type BusinessEnquiryRequest, CommercialStatusSchema, PreviewPlanChangeSchema, SandboxCheckoutRequestSchema, SandboxCheckoutResponseSchema, ProductPlanConfigurationSchema, type ProductPlanConfiguration, OnboardingProfileSchema, OnboardingUpdateSchema, type OnboardingPreferences } from "@alexa-control/shared";
 import {
   AuditListResponseSchema,
   ApplicationListResponseSchema,
@@ -620,10 +622,26 @@ export const createApiClient = (baseUrl: string) => {
     saveCommercialAccount: (input: CommercialAccountConfiguration) => requestAndValidate(baseUrl,"/api/commercial/admin/accounts",CommercialAccountConfigurationSchema,jsonBody(CommercialAccountConfigurationSchema.parse(input),"PATCH")),
     getBusinessEnquiries: () => requestAndValidate(baseUrl,"/api/commercial/admin/enquiries",z.array(BusinessEnquiryReceiptSchema).max(100)),
     createBusinessEnquiry: (input: BusinessEnquiryRequest) => requestAndValidate(baseUrl,"/api/commercial/business-enquiries",BusinessEnquiryReceiptSchema,jsonBody(BusinessEnquiryRequestSchema.parse(input))),
+    changePreviewPlan: (change: z.infer<typeof PreviewPlanChangeSchema>) =>
+      requestAndValidate(baseUrl, "/api/commercial/preview-plan",
+        z.object({ plan: z.enum(["FREE", "PRO"]) }).strict(),
+        jsonBody(PreviewPlanChangeSchema.parse(change), "PATCH")),
+    getModelConnections: () => requestAndValidate(baseUrl,"/api/model-connections", z.object({
+      customer:z.boolean(),stopped:z.boolean(),signIn:z.boolean(),downloads:z.array(z.string()),local:z.array(z.string()),
+      connections:z.array(z.object({connectionId:z.string().uuid(),source:z.string(),models:z.array(z.string()),expiresAt:z.string()})),
+      specialist:z.object({source:z.string(),model:z.string()}).nullable(),
+      engineering:z.object({source:z.string(),model:z.string()}).nullable(),
+    })),
+    changeModelConnection: (body:Record<string,string>) => requestAndValidate(baseUrl,"/api/model-connections",
+      z.object({url:z.string().url().optional(),answer:z.string().optional()}).strict(),jsonBody(body)),
+    computeCompany: () => activeCompanyId,
+    rehearseCompute: (input:LabCommand)=> requestAndValidate(baseUrl,"/api/commercial/compute",ComputeView,jsonBody(LabCommand.parse(input),"PATCH")),
+    getCompute: () => requestAndValidate(baseUrl,"/api/commercial/compute",ComputeView),
+    saveCompute: (input: ComputeChange | {stop:true} | {localStop:true}) => requestAndValidate(baseUrl,"/api/commercial/compute",ComputeView,jsonBody("stop" in input ? {stop:true}:"localStop" in input ? {localStop:true}:ComputeChange.parse(input),"PATCH")),
     getCommercialStatus: () => requestAndValidate(baseUrl, "/api/commercial/status", CommercialStatusSchema),
     saveCommercialPlan: (input: ProductPlanConfiguration) => requestAndValidate(baseUrl, "/api/commercial/admin/plans", ProductPlanConfigurationSchema, jsonBody(ProductPlanConfigurationSchema.parse(input), "PATCH")),
     getOnboarding: () => requestAndValidate(baseUrl, "/api/commercial/onboarding", OnboardingProfileSchema),
-    saveOnboarding: (version: number, preferences: OnboardingPreferences) => requestAndValidate(baseUrl, "/api/commercial/onboarding", OnboardingProfileSchema, jsonBody(OnboardingUpdateSchema.parse({ version, preferences }), "PATCH")),
+    saveOnboarding: (version: number, preferences: OnboardingPreferences, selectedPlan?: "FREE" | "PRO") => requestAndValidate(baseUrl, "/api/commercial/onboarding", OnboardingProfileSchema, jsonBody(OnboardingUpdateSchema.parse({ version, preferences, ...(selectedPlan ? { selectedPlan } : {}) }), "PATCH")),
     getMarketingResearchTool: () => requestAndValidate(baseUrl, "/api/universal-tools/tools/athena.business-research%3Aresearch_market", UniversalToolInspectionSchema),
     registerMarketingResearchTool: () => requestAndValidate(baseUrl, "/api/universal-tools/finite-providers", z.array(UniversalToolSchema).max(20), jsonBody({ providerId: "athena.business-research", credentialReferenceId: null })),
     reviewMarketingResearchTool: (schemaDigest: string) => requestAndValidate(baseUrl, "/api/universal-tools/tools/athena.business-research%3Aresearch_market/review", UniversalToolReviewSchema,
@@ -1006,6 +1024,8 @@ export const createApiClient = (baseUrl: string) => {
       ),
     getAudit: (): Promise<AuditRecord[]> =>
       requestAndValidate(baseUrl, "/api/audit", AuditListResponseSchema),
+    getApplicationConnections: () => requestAndValidate(baseUrl,"/api/integrations/connections",ConnectionListSchema),
+    useApplicationConnection: (input:ConnectionRequest) => requestAndValidate(baseUrl,"/api/integrations/connections",ConnectionResultSchema,jsonBody(input)),
     getApplications: (): Promise<AllowedApplication[]> =>
       requestAndValidate(baseUrl, "/api/applications", ApplicationListResponseSchema),
     createApplication: (input: CreateApplicationRequest) =>

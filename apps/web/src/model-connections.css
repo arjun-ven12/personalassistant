@@ -1,0 +1,234 @@
+.ath-model,
+.ath-compact {
+  --ai-line: #ffffff18;
+  --ai-muted: #abb2c4;
+  color: #f4f6fd;
+  font-size: 14px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.ath-model {
+  display: grid;
+  gap: 16px;
+  background: #111318;
+  border: 1px solid var(--ai-line);
+  border-radius: 18px;
+  padding: clamp(16px, 2vw, 30px);
+  max-width: 1000px;
+  margin: 0 auto 20px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.ath-model h2,
+.ath-model p {
+  margin: 0;
+  letter-spacing: normal;
+}
+.ath-model h2 {
+  font-size: 23px;
+  letter-spacing: -0.04em;
+}
+.ath-model p,
+.ath-model small,
+.ath-compact small {
+  color: var(--ai-muted);
+  line-height: 1.6;
+}
+.ath-model small {
+  display: block;
+  font-size: 12px;
+}
+.ath-model .ath-source {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 9px;
+}
+.ath-model button,
+.ath-model input,
+.ath-model select,
+.ath-model textarea {
+  font: inherit;
+  border-radius: 10px;
+  background: #191c23;
+  color: #f2f4fc;
+  padding: 10px 13px;
+  min-height: 42px;
+  border: 1px solid var(--ai-line);
+  box-shadow: none;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.ath-model button {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+.ath-model button:hover:enabled {
+  background: #252a35;
+}
+.ath-model button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.ath-model button:focus-visible,
+.ath-model input:focus-visible,
+.ath-model select:focus-visible {
+  outline: 2px solid #91acff;
+  outline-offset: 2px;
+}
+.ath-model .ath-source button {
+  text-align: left;
+  padding: 16px 12px;
+  justify-content: flex-start;
+  min-width: 0;
+  height: auto;
+  flex-wrap: wrap;
+}
+.ath-source svg {
+  width: 18px;
+  color: #9ebaff;
+}
+.ath-model .ath-source button[aria-pressed="true"] {
+  background: #19233d;
+  border-color: #769bff;
+}
+.ath-model label,
+.ath-try {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 14px;
+}
+.ath-model input,
+.ath-model select,
+.ath-model textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: #0b0d11;
+}
+.ath-model .ath-allow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.ath-model .ath-allow input {
+  width: 17px;
+  min-height: 17px;
+  height: 17px;
+  flex: none;
+  margin-top: 3px;
+  accent-color: #96acfa;
+}
+.ath-row,
+.ath-compact > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ath-compact > summary {
+  cursor: pointer;
+  padding: 15px;
+  list-style: none;
+  font-weight: 600;
+}
+.ath-compact > summary small {
+  margin-left: auto;
+}
+.ath-compact {
+  grid-column: 1/-1;
+  margin-bottom: 14px;
+}
+.ath-compact .ath-model {
+  margin: 0;
+  max-width: none;
+}
+.ath-model button.ath-primary {
+  background: #dbe6ff;
+  color: #102044;
+  font-weight: 600;
+}
+.ath-model button.ath-primary:enabled:hover {
+  background: #eff4ff;
+}
+.ath-model summary {
+  cursor: pointer;
+  color: #b1c7ff;
+}
+.ath-model .ath-row span {
+  overflow-wrap: anywhere;
+}
+.ath-model .ath-row span + button {
+  margin-left: auto;
+}
+.ath-model [role="status"]:empty {
+  display: none;
+}
+.ath-model [role="status"] {
+  color: #c8d7ff;
+}
+.ath-try {
+  border-top: 1px solid var(--ai-line);
+  padding-top: 14px;
+  justify-items: start;
+}
+.ath-try label {
+  width: 100%;
+}
+.ath-try textarea {
+  resize: vertical;
+  min-height: 74px;
+}
+@media (max-width: 550px) {
+  .ath-model .ath-source {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ath-model button {
+    min-height: 44px;
+  }
+  .ath-model input,
+  .ath-model textarea,
+  .ath-model select {
+    font-size: 16px;
+  }
+}
+.ath-sharing {
+  width: min(510px, calc(100vw - 32px));
+  max-height: 88dvh;
+  padding: clamp(20px, 4vw, 32px);
+  border: 1px solid #313745;
+  border-radius: 22px;
+  background: #151820;
+  color: #f4f6fd;
+  box-shadow: 0 25px 100px #0008;
+  font-size:15px;line-height:1.55;
+  overflow-wrap: anywhere;
+}
+.ath-sharing::backdrop {background: #05070bba;backdrop-filter: blur(6px)}
+.ath-sharing header,.ath-sharing footer {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ath-sharing header svg {color:#a7bcff}
+.ath-sharing h2 {font-size:24px;letter-spacing:-.035em;margin:16px 0}
+.ath-sharing p,.ath-sharing dd {color:#bec7da;margin:10px 0 16px}
+.ath-sharing dt {font-weight:600}
+.ath-sharing label {display:grid;gap:8px;margin:14px 0}
+.ath-sharing .ath-consent {display:flex;align-items:center}
+.ath-sharing input[type=password],.ath-sharing button,.ath-route select {
+  background:#20242f;color:inherit;border:1px solid #343945;border-radius:10px;
+  min-height:42px;font:inherit;padding:9px 13px;min-width:0;
+}
+.ath-sharing button {cursor:pointer;display:flex;align-items:center;gap:8px}
+.ath-sharing .ath-primary {background:#dae6ff;color:#142034;font-weight:600}
+.ath-sharing button:disabled {opacity:.5;cursor:default}
+.ath-sharing footer {margin-top:24px;flex-wrap:wrap}
+.ath-route {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.ath-route select {max-width:100%}
+.ath-route a,.ath-model .ath-info {color:#adc7ff;font-size:14px}
+.ath-model .ath-info {background:none;border:0;padding:0;justify-self:start}

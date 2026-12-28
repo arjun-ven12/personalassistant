@@ -75,6 +75,8 @@ interface AlexaApiService {
   @POST("api/engineering-integrations/{id}/merge") suspend fun engineeringMerge(@Path("id") id: String, @Header("X-CSRF-Token") csrf: String, @Body request: EngineeringMergeRequest): Response<EngineeringIntegration>
   @POST("api/engineering-integrations/{id}/reject") suspend fun engineeringReject(@Path("id") id: String, @Header("X-CSRF-Token") csrf: String, @Body request: EngineeringRejectRequest): Response<EngineeringIntegration>
   @POST("api/auth/login") suspend fun login(@Body request: LoginRequest): Response<AuthResponse>
+  @GET("api/commercial/compute") suspend fun compute(): Response<JsonObject>
+  @PATCH("api/commercial/compute") suspend fun saveCompute(@Header("X-CSRF-Token") csrf: String, @Body input: JsonObject): Response<JsonObject>
   @GET("api/commercial/status") suspend fun commercialStatus(): Response<CommercialStatus>
   @GET("api/commercial/onboarding") suspend fun onboarding(): Response<OnboardingProfile>
   @PATCH("api/commercial/onboarding") suspend fun saveOnboarding(@Header("X-CSRF-Token") csrf: String, @Body input: OnboardingUpdate): Response<OnboardingProfile>
@@ -151,6 +153,8 @@ class AlexaApiClient private constructor(
   suspend fun engineeringMerge(csrf: String, id: String, request: EngineeringMergeRequest) = call { service.engineeringMerge(id, csrf, request) }
   suspend fun engineeringReject(csrf: String, id: String, request: EngineeringRejectRequest) = call { service.engineeringReject(id, csrf, request) }
   suspend fun login(email: String, password: String) = call { service.login(LoginRequest(email, password)) }
+  suspend fun compute() = call { service.compute() }
+  suspend fun saveCompute(csrf: String,input: JsonObject) = call { service.saveCompute(csrf,input) }
   suspend fun commercialStatus() = call { service.commercialStatus() }
   suspend fun onboarding() = call { service.onboarding() }
   suspend fun saveOnboarding(csrf: String, input: OnboardingUpdate) = call { service.saveOnboarding(csrf, input) }

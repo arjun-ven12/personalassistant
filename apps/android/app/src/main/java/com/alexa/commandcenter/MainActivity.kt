@@ -138,6 +138,8 @@ class MainActivity : FragmentActivity() {
         onRegister = model::registerDevice,
         onRefreshApproval = model::refreshApproval,
         onRefresh = model::refresh,
+        onCompute = { model.openCompute(it) },
+        onExitCompute = { model.closeCompute() },
         onOpenOnboarding = { model.openOnboarding() },
         onCloseOnboarding = model::closeOnboarding,
         onSaveOnboarding = { model.saveOnboarding(it) },

@@ -11752,3 +11752,83 @@ pre {
   .marketing-summary > div { border-right: 0; border-bottom: 1px solid #252833; }
   .marketing-deliverables article { grid-template-columns: 1fr; gap: 6px; }
 }
+
+.marketing-page .campaign-actions,
+.marketing-page .campaign-actions button,
+.campaign-research summary,
+.campaign-brief footer,
+.campaign-brief footer button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.marketing-page .campaign-actions { flex-wrap: wrap; }
+.marketing-page .campaign-actions button { min-height: 40px; }
+.campaign-research summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 15px;
+  padding: 6px 0;
+}
+.campaign-research[open] summary { margin-bottom: 16px; }
+.campaign-research[open] summary svg { transform: rotate(180deg); }
+.campaign-research code { overflow-wrap: anywhere; }
+.marketing-page .campaign-brief {
+  padding: clamp(18px, 2.4vw, 34px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #14171e;
+  display: grid;
+  gap: 24px;
+}
+.campaign-brief h2 { font-size: 22px; margin: 0; }
+.campaign-brief header span { font-size: 13px; color: var(--text-2); }
+.campaign-brief fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 20px 24px;
+}
+.campaign-brief label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  font: 500 15px var(--sans);
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.campaign-brief label small { color: var(--text-2); font: 400 13px var(--sans); }
+.campaign-brief label :is(input,select) {
+  grid-column: 1/-1;
+  width: 100%;
+  padding: 14px;
+  font: 400 16px var(--sans);
+  border-radius: 11px;
+  background-color: #0d1017;
+  min-height: 48px;
+}
+.campaign-brief footer { justify-content: space-between; border-top: 1px solid var(--border); padding-top: 20px; }
+.campaign-brief footer p { color: var(--text-2); font-size: 14px; margin: 0; }
+.campaign-brief footer button {
+  justify-content: center;
+  padding: 12px 20px;
+  background: #dce6ff;
+  color: #151c2d;
+  border: none;
+  border-radius: 12px;
+  min-height: 46px;
+  font-weight: 600;
+}
+.campaign-brief footer button:disabled { opacity: .55; }
+.marketing-page .marketing-notice[role="status"] { margin: 22px 0 0; color: var(--text-2); }
+@media (max-width: 800px) {
+  .campaign-brief fieldset { grid-template-columns: 1fr; gap: 16px; }
+  .campaign-brief footer { flex-direction: column; align-items: stretch; gap: 16px; }
+  .marketing-page .marketing-header { flex-wrap: wrap; }
+  .marketing-page .campaign-actions { width: 100%; justify-content: space-between; }
+}

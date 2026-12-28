@@ -36,6 +36,8 @@ export const registerTaskRoutes = (app: FastifyInstance, context: ApiRouteContex
         const identity = context.security.getIdentity(request);
         return TaskCenterResponseSchema.parse(
           await handler({
+            ...(path === "/api/tasks/trigger" && await context.agents.customerInference?.applies(identity.user.id)
+              ? {textAgent: context.agents} : {}),
             ownerId: identity.user.id,
             body: request.body,
             requestId: request.id,

@@ -8,6 +8,7 @@ import {
   ProductAccountSchema,
   ProductPlanConfigurationSchema,
   OnboardingUpdateSchema,
+  PreviewPlanChangeSchema,
   CommercialAccountConfigurationSchema,
   BusinessEnquiryRequestSchema,
   SandboxCheckoutRequestSchema,
@@ -41,6 +42,8 @@ export const registerCommercialRoutes = (
   adminOwnerId?: string,
   sandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string },
   signupEnabled = false,
+  previewPro = false,
+  fixtureAccountsOnly = false,
 ) => {
   const service = database
     ? new OnboardingService(new PostgresOnboardingStore(database))
@@ -80,6 +83,12 @@ export const registerCommercialRoutes = (
           "Customer signup is currently unavailable.",
         );
       const input = RegisterRequestSchema.parse(request.body);
+      if (fixtureAccountsOnly && !input.email.toLowerCase().endsWith("@example.test"))
+        throw new ApiSecurityError(
+          400,
+          "PREVIEW_ACCOUNT_REQUIRED",
+          "Use a synthetic @example.test account in the isolated preview.",
+        );
       const ownerId = await enrollment.register(input, {
         ipAddress: request.ip,
         requestId: request.id,
@@ -211,6 +220,15 @@ export const registerCommercialRoutes = (
       const sandboxSkus = checkout ? await checkout.options(ownerId) : [];
       return CommercialStatusSchema.parse({
         mode: account ? "COMMERCIAL_ACCOUNT" : "PRIVATE_WORKSPACE",
+        previewPro: Boolean(account && previewPro && !production && !sandbox),
+        engineeringEnabled: Boolean(
+          context.commercialEngineering &&
+          account?.plan === "PRO" &&
+          effectiveEntitlements?.features.includes("engineering") &&
+          effectiveEntitlements.features.includes("agents") &&
+          effectiveEntitlements.features.includes("workspace") &&
+          effectiveEntitlements.models.includes("customer-ollama/gemma3:4b"),
+        ),
         role: account
           ? "CUSTOMER"
           : adminAvailable
@@ -457,6 +475,98 @@ export const registerCommercialRoutes = (
       });
     },
   );
+  const selectPlan = async (
+    ownerId: string,
+    target: "FREE" | "PRO",
+    current?: string,
+  ) => {
+    if (!database || production || !previewPro || sandbox)
+      throw new ApiSecurityError(
+        403,
+        "PLAN_SELECTION_DISABLED",
+        "Plan changes are unavailable.",
+      );
+    const locked = await database.pool.query<{ record: unknown }>(
+      "SELECT record FROM commercial_accounts WHERE owner_id=$1 FOR UPDATE",
+      [ownerId],
+    );
+    const account = ProductAccountSchema.safeParse(locked.rows[0]?.record);
+    if (
+      !account.success ||
+      account.data.ownerId !== ownerId ||
+      account.data.state !== "ACTIVE" ||
+      account.data.validUntil ||
+      account.data.plan === "BUSINESS" ||
+      account.data.featureOverrides.length ||
+      (account.data.plan === "PRO" && account.data.source !== "PROMOTION")
+    )
+      throw new ApiSecurityError(
+        403,
+        "PLAN_CHANGE_DENIED",
+        "This account requires a plan review.",
+      );
+    if (current && current !== account.data.plan)
+      throw new ApiSecurityError(
+        409,
+        "PLAN_CHANGED",
+        "Your plan changed. Review the current plan.",
+      );
+    if (target === account.data.plan) return;
+    const plan = (await new CommercialPlanStore(database).list()).find(
+      (item) => item.plan === target && item.enabled,
+    );
+    if (!plan) throw new ApiSecurityError(403, "PLAN_INACTIVE", "Plan is unavailable.");
+    const updated = ProductAccountSchema.parse({
+      ...account.data,
+      plan: plan.plan,
+      configuration: plan.entitlements,
+      source: "PROMOTION",
+    });
+    await database.pool.query(
+      "UPDATE commercial_accounts SET record=$2, version=version+1, updated_at=now() WHERE owner_id=$1",
+      [ownerId, updated],
+    );
+  };
+
+  app.patch(
+    "/api/commercial/preview-plan",
+    {
+      preHandler: [
+        context.security.requireAuthentication,
+        context.security.requireTrustedOrigin,
+        context.security.requireCsrf,
+      ],
+    },
+    async (request) => {
+      const ownerId = context.security.getIdentity(request).user.id;
+      const input = PreviewPlanChangeSchema.parse(request.body);
+      if (!database || !previewPro || production || sandbox)
+        throw new ApiSecurityError(
+          403,
+          "PLAN_SELECTION_DISABLED",
+          "Plan changes are unavailable.",
+        );
+      return database.transaction(`commercial-onboarding:${ownerId}`, async () => {
+        if (!(await available().get(ownerId)).preferences.completed)
+          throw new ApiSecurityError(
+            403,
+            "PLAN_SELECTION_DISABLED",
+            "Complete onboarding first.",
+          );
+        await selectPlan(ownerId, input.target, input.current);
+        await context.identity.store.appendAudit({
+          eventType: "COMMERCIAL_CONFIGURATION_UPDATED",
+          userId: ownerId,
+          ipAddress: request.ip,
+          requestId: request.id,
+          outcome: "SUCCESS",
+          reason: "Customer changed preview plan.",
+        });
+        return { plan: input.target };
+      });
+    },
+  );
+
   app.get(
     "/api/commercial/onboarding",
     { preHandler: [context.security.requireAuthentication] },
@@ -475,7 +585,19 @@ export const registerCommercialRoutes = (
       const ownerId = context.security.getIdentity(request).user.id;
       const input = OnboardingUpdateSchema.parse(request.body);
       const save = async () => {
-        const result = await available().save(ownerId, input);
+        if (input.selectedPlan) {
+          if (!input.preferences.completed)
+            throw new ApiSecurityError(
+              403,
+              "PLAN_SELECTION_DISABLED",
+              "Complete onboarding first.",
+            );
+          await selectPlan(ownerId, input.selectedPlan);
+        }
+        const result = await available().save(ownerId, {
+          version: input.version,
+          preferences: input.preferences,
+        });
         await context.identity.store.appendAudit({
           eventType: "ONBOARDING_PREFERENCES_UPDATED",
           userId: ownerId,

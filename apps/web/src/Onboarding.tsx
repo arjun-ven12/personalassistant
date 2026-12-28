@@ -1,6 +1,13 @@
+import { ModelConnections } from "./ModelConnections.js";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, Sparkles, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowRight, Check, Sparkles, X, GraduationCap, Code2, Wrench, Microscope, Rocket,
+  Store, Megaphone, Target, PenTool, Camera, ChartNoAxesCombined, BriefcaseBusiness,
+  BookOpen, UserRound, CircleEllipsis, Layers, Boxes, Compass, KeyRound, MessageCircle,
+  ArrowLeft, Lightbulb, Search, Plus, type LucideIcon,
+} from "lucide-react";
+import { OnboardingPriorities } from "./OnboardingPriorities.js";
 import {
   OnboardingRoleSchema,
   type OnboardingPreferences,
@@ -35,24 +42,69 @@ const roleGoals: Record<string, string[]> = {
   "Data analyst": ["Analyse data", "Automate work"],
   Educator: ["Learn a subject", "Develop a project"],
 };
+const roleDetails: Record<OnboardingPreferences["roles"][number], [LucideIcon, string]> = {
+  Student: [GraduationCap, "Study and coursework"],
+  "Software developer": [Code2, "Build and debug"],
+  Engineer: [Wrench, "Design and validate"],
+  Researcher: [Microscope, "Evidence and experiments"],
+  "Founder or entrepreneur": [Rocket, "Launch a product"],
+  "Business owner": [Store, "Grow a business"],
+  Marketer: [Megaphone, "Reach an audience"],
+  "Advertising professional": [Target, "Plan and test ads"],
+  Designer: [PenTool, "Visual concepts"],
+  "Content creator": [Camera, "Stories and media"],
+  "Data analyst": [ChartNoAxesCombined, "Find patterns"],
+  "Business professional": [BriefcaseBusiness, "Strategy and operations"],
+  Educator: [BookOpen, "Teach and mentor"],
+  "Independent professional": [UserRound, "Manage client work"],
+  Other: [CircleEllipsis, "Describe your work"],
+};
+
+const introductions = [
+  {
+    label: "Research", icon: Search, title: "Evaluate a new market",
+    steps: [
+      ["Define the market", "Identify the customer segment, geography and decision you need to make."],
+      ["Compare competitors", "Map product positioning, pricing and gaps in the market."],
+      ["Prepare a research brief", "Summarise the evidence and highlight unresolved questions."],
+    ],
+  },
+  {
+    label: "Build", icon: Boxes, title: "Build a customer portal",
+    steps: [
+      ["Set requirements", "Define the user journey and what a successful release looks like."],
+      ["Plan the implementation", "Break the work into interface, data and integration tasks."],
+      ["Review the build", "Inspect changes and check the project against your requirements."],
+    ],
+  },
+  {
+    label: "Launch", icon: Rocket, title: "Launch a new product",
+    steps: [
+      ["Identify your audience", "Choose a customer segment and the problem your product solves."],
+      ["Develop the campaign", "Draft messaging for your launch page and outreach channels."],
+      ["Set a launch schedule", "Organise the first week of activity and define the success metrics."],
+    ],
+  },
+] as const;
+
 const experienceOptions = [
-  ["exploring", "Just exploring", "Show me the essentials."],
-  ["comfortable", "Comfortable with AI", "Help me find my next workflow."],
+  ["exploring", "Beginner", "Walk me through the basics with examples."],
+  ["comfortable", "Intermediate", "Suggest a workflow I can customise."],
   [
     "experienced",
-    "Experienced professional",
-    "Give me practical, detailed starting points.",
+    "Advanced",
+    "Give me detailed plans and precise controls.",
   ],
-  ["autonomous", "Advanced workflows", "Help me plan coordinated work."],
+  ["autonomous", "Advanced workflows", "Help me coordinate multiple specialists."],
 ] as const;
 const headings = [
-  "Welcome to Athena.",
+  <>Welcome to <span>Athena.</span></>,
   "What do you do?",
-  "What would you like to achieve?",
+  "What comes first?",
   "How do you like to work?",
   "Your workspace, shaped around you.",
-  "Let’s start something meaningful.",
-  "Your Athena workspace is ready.",
+  "Define your first objective.",
+  "Your workspace is ready.",
 ];
 const toggle = <T,>(items: T[], item: T) =>
   items.includes(item) ? items.filter((value) => value !== item) : [...items, item];
@@ -77,20 +129,33 @@ export function Onboarding({
     ...profile.preferences,
     ...(profile.preferences.completed ? { stage: 2, completed: false } : {}),
   }));
+  const [intro, setIntro] = useState(0);
+  const example = introductions[intro]!;
+  const [subject, setSubject] = useState("");
+  const [deliverable, setDeliverable] = useState("");
   const [version, setVersion] = useState(profile.version);
   const [preview, setPreview] = useState(profile.recommendations);
+  const status = useQuery({queryKey: ["commercial-status"], queryFn: apiClient.getCommercialStatus, enabled: !canPrepareObjective});
+  const [choice, setChoice] = useState<"FREE" | "PRO">();
   const save = useMutation({
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: ["commercial-onboarding"] });
     },
     mutationFn: (value: OnboardingPreferences) =>
-      apiClient.saveOnboarding(version, value),
+      apiClient.saveOnboarding(version, value, value.completed ? choice : undefined),
     onSuccess: (result) => {
       setVersion(result.version);
       setDraft(result.preferences);
+      if (result.preferences.stage === 7) {
+        setSubject("");
+        setDeliverable("");
+      }
       setPreview(result.recommendations);
       queryClient.setQueryData(["commercial-onboarding"], result);
-      if (result.preferences.completed) onEnter();
+      if (result.preferences.completed) {
+        void queryClient.invalidateQueries({queryKey: ["commercial-status"]});
+        onEnter();
+      }
     },
   });
   useEffect(() => {
@@ -101,13 +166,21 @@ export function Onboarding({
   }, [draft.stage]);
   const update = (value: Partial<OnboardingPreferences>) =>
     setDraft((current) => ({ ...current, ...value }));
+  const currentPlan = status.data?.account?.plan;
+  const canSwitch = status.data?.previewPro && status.data.account?.state === "ACTIVE" &&
+    (currentPlan === "FREE" || (currentPlan === "PRO" && status.data.account.source === "PROMOTION"));
   const goals = [
     ...new Set([
       ...draft.roles.flatMap((role) => roleGoals[role] ?? []),
+      ...draft.objectives,
+      "Research a market", "Develop a product", "Plan business strategy", "Build software",
+      "Plan campaigns", "Create content", "Analyse data", "Learn a subject",
       "Organise projects",
       "Automate work",
     ]),
   ];
+  const startingGoals = [...new Set([...draft.objectives, draft.customObjective.trim()].filter(Boolean))];
+  const objective = [draft.firstObjective.trim(), subject.trim(), deliverable.trim()].filter(Boolean).join("\n");
   const valid =
     draft.stage === 2
       ? draft.roles.length > 0 || draft.customRole.trim().length > 0
@@ -116,12 +189,12 @@ export function Onboarding({
         : draft.stage === 4
           ? draft.experience !== null
           : draft.stage === 6
-            ? draft.firstObjective.trim().length > 0
+            ? draft.firstObjective.trim().length > 0 && objective.length <= 500
             : true;
   return (
     <dialog
       ref={dialog}
-      className="athena-onboarding"
+      className={`athena-onboarding${draft.stage === 1 ? " welcome" : ""}`}
       onCancel={(event) => {
         event.preventDefault();
         if (!save.isPending) onClose();
@@ -132,6 +205,11 @@ export function Onboarding({
         <span>
           <Sparkles size={20} /> ATHENA
         </span>
+        <div className="onboarding-progress" role="progressbar" aria-label="Onboarding progress"
+          aria-valuemin={0} aria-valuemax={headings.length} aria-valuenow={draft.stage}
+          aria-valuetext={`Step ${draft.stage} of ${headings.length}`}>
+          <div style={{ transform: `scaleX(${draft.stage / headings.length})` }}/>
+        </div>
         <button
           type="button"
           aria-label="Close onboarding"
@@ -142,92 +220,93 @@ export function Onboarding({
         </button>
       </header>
       <main className="onboarding-main" key={draft.stage}>
-        <div className="onboarding-progress" aria-label={`Step ${draft.stage} of 7`}>
-          {Array.from({ length: 7 }, (_, index) => (
-            <span key={index} className={index < draft.stage ? "active" : ""} />
-          ))}
-        </div>
-        <p className="onboarding-step">{draft.stage} / 7</p>
+        {draft.stage !== 1 && <div className="onboarding-section-name">
+          {["", "Your work", "Priorities", "Working style", "Recommendations", "First objective", "Workspace setup"][draft.stage - 1]}
+        </div>}
         <h1 ref={heading} tabIndex={-1} id="onboarding-title">
           {headings[draft.stage - 1]}
         </h1>
         {draft.stage === 1 && (
           <>
-            <div className="onboarding-orbit">
-              <Sparkles size={80} strokeWidth={1} />
+            <p>See how Athena turns an idea into a plan. Choose an example to explore the steps.</p>
+            <div className="onboarding-intro" role="group" aria-label="Example objectives">
+              {introductions.map(({label, icon: Icon}, index) => (
+                <button key={label} type="button" aria-pressed={intro === index} onClick={() => setIntro(index)}>
+                  <Icon size={18} />{label}
+                </button>
+              ))}
             </div>
-            <p>
-              Coordinate specialised intelligence across engineering, research,
-              creativity and business. Shape your workspace around the way you work.
-            </p>
+            <section className="intro-plan" aria-label="Example plan" key={example.title}>
+              <div className="intro-plan-title"><Target size={21}/><h2>{example.title}</h2></div>
+              {example.steps.map(([title, text], index) => (
+                <details key={title} open={index === 0}>
+                  <summary><span>{index + 1}</span>{title}<Plus size={18}/></summary>
+                  <p>{text}</p>
+                </details>
+              ))}
+            </section>
           </>
         )}
         {draft.stage === 2 && (
           <>
-            <p>Select all roles that describe your work.</p>
-            <div className="onboarding-grid">
-              {OnboardingRoleSchema.options.map((role) => (
-                <button
-                  type="button"
-                  aria-pressed={draft.roles.includes(role)}
-                  key={role}
-                  onClick={() => update({ roles: toggle(draft.roles, role) })}
-                >
-                  {role}
-                  {draft.roles.includes(role) && <Check size={16} />}
-                </button>
-              ))}
+            <p>Choose any roles that fit. Athena will suggest tools for each one.</p>
+            <div className="onboarding-grid roles">
+              {OnboardingRoleSchema.options.map(role => {
+                const [Icon, detail] = roleDetails[role];
+                return <button type="button" aria-pressed={draft.roles.includes(role)} key={role}
+                  onClick={() => update({roles: toggle(draft.roles, role)})}>
+                  <Icon size={20}/><span><strong>{role}</strong><small>{detail}</small></span>
+                  {draft.roles.includes(role) && <Check size={16}/>}
+                </button>;
+              })}
             </div>
-            <label>
-              Something else
-              <input
-                maxLength={160}
-                value={draft.customRole}
-                onChange={(e) => update({ customRole: e.target.value })}
-              />
+            <label>Describe your work in your own words
+              <input maxLength={160} placeholder="I study business analytics and run a small design studio"
+                value={draft.customRole} onChange={event => update({customRole: event.target.value})}/>
             </label>
           </>
         )}
         {draft.stage === 3 && (
           <>
-            <p>Choose the outcomes that matter most.</p>
-            <div className="onboarding-grid">
-              {goals.map((goal) => (
-                <button
-                  type="button"
-                  aria-pressed={draft.objectives.includes(goal)}
-                  key={goal}
-                  onClick={() => update({ objectives: toggle(draft.objectives, goal) })}
-                >
-                  {goal}
-                  {draft.objectives.includes(goal) && <Check size={16} />}
-                </button>
-              ))}
-            </div>
-            <label>
-              Describe another goal
-              <textarea
-                maxLength={300}
-                value={draft.customObjective}
-                onChange={(e) => update({ customObjective: e.target.value })}
-              />
+            <p>Pick your goals, then drag them into priority order.</p>
+            <OnboardingPriorities options={goals} selected={draft.objectives} onChange={objectives => update({objectives})}/>
+            <label>Another goal
+              <input maxLength={300} placeholder="For example, compare suppliers for my next product"
+                value={draft.customObjective} onChange={event => update({customObjective: event.target.value})}/>
             </label>
           </>
         )}
         {draft.stage === 4 && (
-          <div className="onboarding-grid experience">
-            {experienceOptions.map(([value, label, description]) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={draft.experience === value}
-                onClick={() => update({ experience: value })}
-              >
-                <strong>{label}</strong>
-                <small>{description}</small>
-              </button>
-            ))}
-          </div>
+          <>
+            <p>Choose the level of guidance you prefer.</p>
+            <div className="onboarding-grid experience">
+              {experienceOptions.map(([value, label, description], index) => {
+                const Icon = [Compass, Lightbulb, Layers, Boxes][index]!;
+                return <button type="button" key={value} aria-pressed={draft.experience === value}
+                  onClick={() => update({experience: value})}>
+                  <Icon size={22}/><strong>{label}</strong><small>{description}</small>
+                  {draft.experience === value && <Check size={16}/>}
+                </button>;
+              })}
+            </div>
+            <fieldset>
+              <legend>Which AI services do you use? <small>Optional</small></legend>
+              <div className="onboarding-grid services">
+                <button type="button" aria-pressed={draft.hasApiAccess ?? false}
+                  onClick={() => update({hasApiAccess: !draft.hasApiAccess})}>
+                  <KeyRound size={21}/><span><strong>AI provider API</strong><small>I have access to a developer API.</small></span>
+                  {draft.hasApiAccess && <Check size={16}/>}
+                </button>
+                <button type="button" aria-pressed={draft.hasChatGPTPlus ?? false}
+                  onClick={() => update({hasChatGPTPlus: !draft.hasChatGPTPlus})}>
+                  <MessageCircle size={21}/><span><strong>ChatGPT Plus</strong><small>I have a personal subscription.</small></span>
+                  {draft.hasChatGPTPlus && <Check size={16}/>}
+                </button>
+              </div>
+              <p className="onboarding-note">Connecting is optional. You can change models later in Settings.</p>
+              {(draft.hasChatGPTPlus || draft.hasApiAccess) && <ModelConnections key={String(draft.hasChatGPTPlus)} apiClient={apiClient} mode={draft.hasChatGPTPlus?"onboarding":"models"}/>}
+            </fieldset>
+          </>
         )}
         {draft.stage === 5 && (
           <>
@@ -247,53 +326,58 @@ export function Onboarding({
         )}
         {draft.stage === 6 && (
           <>
-            <p>
-              Choose an objective or write your own.{" "}
-              {canPrepareObjective
-                ? "Athena will prepare it for review in Objectives."
-                : "Your starting objective will be saved in your profile."}
-            </p>
-            <div className="onboarding-grid">
-              {[
-                ...new Set([
-                  ...draft.objectives,
-                  ...(draft.customObjective ? [draft.customObjective] : []),
-                ]),
-              ].map((goal) => (
-                <button
-                  type="button"
-                  key={goal}
-                  aria-pressed={draft.firstObjective === goal}
-                  onClick={() => update({ firstObjective: goal })}
-                >
-                  {goal}
-                </button>
-              ))}
+            <p>Pick a starting point or write your own. You can review it before any work begins.</p>
+            <div className="onboarding-options starting-goals">
+              {startingGoals.map(goal => <button type="button" key={goal}
+                aria-pressed={draft.firstObjective === goal} onClick={() => update({firstObjective: goal})}>
+                {goal}{draft.firstObjective === goal && <Check size={16}/>}
+              </button>)}
             </div>
-            <label>
-              Your first objective
-              <textarea
-                maxLength={500}
-                value={draft.firstObjective}
-                onChange={(e) => update({ firstObjective: e.target.value })}
-              />
+            <label>Your first objective
+              <textarea maxLength={500} placeholder="Research the market for a new product"
+                value={draft.firstObjective} onChange={event => update({firstObjective: event.target.value})}/>
             </label>
+            <div className="onboarding-fields">
+              <label>Scope or audience <input value={subject} maxLength={160}
+                placeholder="Independent retailers in the UK" onChange={event => setSubject(event.target.value)}/></label>
+              <label>What should Athena produce? <input value={deliverable} maxLength={160}
+                placeholder="A brief comparing three competitors" onChange={event => setDeliverable(event.target.value)}/></label>
+            </div>
+            <p className="onboarding-note">{objective.length > 500 ? "Shorten your objective to 500 characters." :
+              "The last two fields are optional. Athena saves them with your objective."} <span>{objective.length} / 500</span></p>
           </>
         )}
         {draft.stage === 7 && (
           <>
-            <p>
-              Your preferences will follow your account across devices.{" "}
-              {canPrepareObjective
-                ? "Review your first objective in the workspace before starting any work."
-                : "Your first objective is saved for future review."}
-            </p>
+            {!canPrepareObjective && currentPlan && <fieldset>
+              <legend>Choose your plan <small>Current plan · {currentPlan === "PRO" ? "Pro" : currentPlan === "FREE" ? "Free" : "Business"}</small></legend>
+              <div className="onboarding-grid plans">
+                {(["FREE", "PRO"] as const).map(plan => {
+                  const pro = plan === "PRO";
+                  const selected = (choice ?? currentPlan) === plan;
+                  return <button key={plan} type="button" aria-pressed={selected} disabled={!canSwitch}
+                    onClick={() => setChoice(plan)}>
+                    <strong> {pro ? "Pro" : "Free"}</strong>
+                    <small>{pro ? "For complex, recurring projects" : "For everyday projects"}</small>
+                    <span><Check size={16}/>{pro ? 15 : 5} active agents</span>
+                    <span><Check size={16}/>{pro ? 10 : 3} workflows</span>
+                    <span><Check size={16}/>{pro ? "Demonstrations, Activity and Spatial" : "5 marketing campaigns"}</span>
+                    <span className="plan-check">{selected && <Check size={15}/>}</span>
+                  </button>;
+                })}
+              </div>
+              <p className="onboarding-note">{canSwitch ? "Preview access. Enter Athena to confirm your plan. No payment required." :
+                "Your current plan stays active."}</p>
+              <p className="onboarding-note">For private infrastructure or custom integrations, enquire about Business in Settings.</p>
+            </fieldset>}
+            {!canPrepareObjective && !currentPlan && <p role="status">{status.isError ? "Plan details are unavailable. Your current plan stays active." : "Loading plan details…"}</p>}
             <div className="onboarding-preview">
               <article>
-                <Check />
+                <Target size={22}/>
                 <div>
+                  <small>First objective</small>
                   <strong>{draft.firstObjective}</strong>
-                  <p>Ready for review</p>
+                  <p>{canPrepareObjective ? "Review this in Objectives before starting." : "Saved to your profile when you enter Athena."}</p>
                 </div>
               </article>
             </div>
@@ -308,10 +392,11 @@ export function Onboarding({
       <footer className="onboarding-footer">
         <button
           type="button"
+          hidden={draft.stage === 1}
           disabled={draft.stage === 1 || save.isPending}
           onClick={() => update({ stage: draft.stage - 1 })}
         >
-          Back
+          <ArrowLeft size={18}/> Back
         </button>
         <button
           className="onboarding-continue"
@@ -320,6 +405,7 @@ export function Onboarding({
           onClick={() =>
             save.mutate({
               ...draft,
+              ...(draft.stage === 6 ? {firstObjective: objective} : {}),
               stage: Math.min(7, draft.stage + 1),
               completed: draft.stage === 7,
             })

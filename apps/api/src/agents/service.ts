@@ -1,3 +1,4 @@
+import type { CustomerAgentInference } from "../commercial/agent-inference.js";
 import {
   AgentConsensusResponseSchema,
   AgentConsensusRecordSchema,
@@ -23,6 +24,7 @@ export class AgentRegistryService {
     readonly audit: GovernanceAuditWriter,
     readonly now: () => Date = () => new Date(),
     readonly factory?: AgentFactoryService,
+    readonly customerInference?: CustomerAgentInference,
   ) {}
 
   async ensureBuiltIns(ownerId: string, requestId = "system") {
@@ -82,6 +84,38 @@ export class AgentRegistryService {
 
   async list(ownerId: string) {
     return this.store.listAgents(ownerId);
+  }
+
+  async runTextAssignment(input: {
+    sessionId?: string;
+    computeWorkload?: "conversation" | "workforce";
+    ownerId: string; requestId: string; ipAddress: string; body: unknown;
+  }) {
+    const body = CreateAgentTaskRequestSchema.parse(input.body);
+    if (!this.customerInference || body.workflowId || body.repositoryIds.length ||
+        body.evidence.length || !["planning_agent", "review_agent", "testing_agent", "documentation_agent"].includes(body.agentId))
+      throw new ExecutionError(403, "ASSIGNMENT_SCOPE_DENIED", "Choose a text specialist without attached resources.");
+    this.customerInference.checkText(body.title,body.objective);
+    if (!(await this.store.findAssignment(input.ownerId, body.agentId))) {
+      if ((await this.store.listAssignments(input.ownerId)).length > 0)
+        throw new ExecutionError(403,"SPECIALIST_UNASSIGNED","Specialist is not assigned to this company.");
+      await this.ensureBuiltIns(input.ownerId, input.requestId);
+    }
+    const agent = await this.requireAgent(input.ownerId,body.agentId);
+    const assigned = await this.assignTask(input);
+    try {
+      const summary = await this.customerInference.run(input.ownerId, agent.id, agent.role, body.objective, assigned.task.id, input.requestId, input.sessionId, input.computeWorkload);
+      const active = await this.requireAgent(input.ownerId,body.agentId);
+      if (active.status === "disabled" || active.status === "unhealthy")
+        throw new ExecutionError(403,"ASSIGNMENT_REVOKED","Specialist is unavailable.");
+      return await this.completeTask({...input, taskId: assigned.task.id, resultSummary: summary});
+    } catch (error) {
+      const existing = await this.store.findTask(input.ownerId, assigned.task.id);
+      if (existing?.status === "assigned") {
+        await this.store.saveTask({...existing, status:"failed",updatedAt:this.now().toISOString()});
+      }
+      throw error;
+    }
   }
 
   async assignTask(input: {

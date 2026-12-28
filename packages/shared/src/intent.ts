@@ -319,6 +319,7 @@ export const SubmitCommandRequestSchema = z
 
 export const SubmitCommandResponseSchema = z
   .object({
+    analysis: z.string().min(1).max(2000).optional(),
     command: CommandRecordSchema,
     intents: z.array(IntentAnalysisRecordSchema).min(1).max(25),
     plan: ExecutionPlanRecordSchema,

@@ -1,3 +1,4 @@
+import type { AgentRegistryService } from "../agents/service.js";
 import {
   CreateWorkflowRequestSchema,
   WorkflowCheckpointSchema,
@@ -175,7 +176,10 @@ export class WorkflowEngineService {
     return this.response(ownerId, workflowId);
   }
 
-  async advance(ownerId: string, workflowId: string) {
+  async advance(ownerId: string, workflowId: string, review?: {
+    agents: AgentRegistryService;
+    requestId: string; ipAddress: string;
+  }) {
     const workflow = await this.requireWorkflow(ownerId, workflowId);
     if (!["READY", "APPROVED", "EXECUTING", "VALIDATING"].includes(workflow.status))
       throw new ExecutionError(
@@ -217,6 +221,20 @@ export class WorkflowEngineService {
         ),
       );
       return this.response(ownerId, workflowId);
+    }
+    // A text review is advisory. It is never patch evidence, a validation
+    // record or approval. Keep the existing checkpoint and its permissions.
+    if (review && ready.id === tasks[0]?.id && ready.dependencies.length === 0) {
+      const result = await review.agents.runTextAssignment({
+        ownerId, requestId: review.requestId, ipAddress: review.ipAddress,
+        body: {agentId:"planning_agent", title:"Workflow goal review",
+          objective: ("Identify two acceptance criteria and missing evidence for this workflow. No source is supplied. Goal: " + workflow.goal).slice(0,1000)},
+      });
+      const latest = await this.requireWorkflow(ownerId,workflowId);
+      if (latest.status !== workflow.status || latest.updatedAt !== workflow.updatedAt)
+        throw new ExecutionError(409,"WORKFLOW_CHANGED","The workflow changed during review.");
+      await this.store.addEvent(this.event(workflowId, ready.id, "AGENT_PLANNING_NOTE",
+        result.task.resultSummary!.slice(0,1000), {agentTaskId: result.task.id}, this.now().toISOString()));
     }
     const waiting = WorkflowTaskSchema.parse({
       ...ready,

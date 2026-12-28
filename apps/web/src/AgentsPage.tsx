@@ -1,3 +1,5 @@
+import { ComputeShortcut } from "./CloudCompute.js";
+import { workspaceLock, type WorkspaceTier } from "@alexa-control/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -24,11 +26,11 @@ const isAgentOperationsView = (value: string | null): value is AgentOperationsVi
   value === "system" ||
   value === "settings";
 
-export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
+export const AgentsPage = ({ apiClient, tier = "OWNER" }: { apiClient: ApiClient; tier?: WorkspaceTier }) => {
   const queryClient = useQueryClient();
   const [workspaceView, setWorkspaceView] = useState<AgentOperationsView>(() => {
     const view = new URLSearchParams(window.location.search).get("view");
-    return isAgentOperationsView(view) ? view : "agents";
+    return isAgentOperationsView(view) && !workspaceLock(tier, "/agents", view) ? view : "agents";
   });
   const [directoryQuery, setDirectoryQuery] = useState("");
   const [directoryMode, setDirectoryMode] = useState<"workforce" | "catalog">(
@@ -62,6 +64,11 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
   const [meetingSummary, setMeetingSummary] = useState(
     "Reviewed current organizational health and confirmed all work remains approval-gated.",
   );
+  const modelConnections = useQuery({
+    queryKey: ["model-connections"], queryFn: apiClient.getModelConnections,
+    enabled: tier !== "OWNER", retry:false, refetchInterval:30000,
+  });
+  const assignmentModel=modelConnections.data?.specialist;
   const dashboard = useQuery({
     queryKey: ["agents-dashboard"],
     queryFn: apiClient.getAgentsDashboard,
@@ -74,7 +81,7 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const societyDashboard = useQuery({
     queryKey: ["agent-society-dashboard"],
-    queryFn: apiClient.getAgentSocietyDashboard,
+    enabled: tier === "OWNER", queryFn: apiClient.getAgentSocietyDashboard,
     refetchInterval: 10_000,
   });
   const workforce = useQuery({
@@ -89,7 +96,7 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const runtime = useQuery({
     queryKey: ["workforce-runtime"],
-    queryFn: apiClient.getWorkforceRuntime,
+    enabled: tier === "OWNER", queryFn: apiClient.getWorkforceRuntime,
     refetchInterval: 5_000,
   });
   const refresh = async () => {
@@ -180,7 +187,7 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
       objective,
       priority,
       repositoryIds: [],
-      evidence: ["Owner-created dashboard assignment."],
+      evidence: tier === "OWNER" ? ["Owner-created dashboard assignment."] : [],
     });
   };
   const selectedAgent = dashboard.data?.agents.find((agent) => agent.id === agentId);
@@ -205,7 +212,7 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
         ["activity", "Activity"],
         ["system", "System"],
         ["settings", "Settings"],
-      ].map(([view, label]) => (
+      ].filter(([view]) => !workspaceLock(tier, "/agents", view)).map(([view, label]) => (
         <button
           aria-current={workspaceView === view ? "page" : undefined}
           className={workspaceView === view ? "active" : undefined}
@@ -313,6 +320,7 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
     <section className="placeholder-page wide-page governance-page agents-control-page">
       <p className="eyebrow">Agent operations</p>
       <h1>Athena Workforce</h1>
+      {selectedAgent && <ComputeShortcut key={selectedAgent.id} apiClient={apiClient} scope={`agent:${selectedAgent.id}`}/>}
       <p>
         Specialist agents coordinate through structured tasks, immutable messages,
         shared context, consensus records, and workflow checkpoints. No agent receives
@@ -1126,13 +1134,26 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
 
         <form className="policy-form agent-task-panel" onSubmit={submitTask}>
           <h2>Task assignment</h2>
+          {tier !== "OWNER" && <p>
+            {modelConnections.data?.stopped ? "Emergency stop is active. Assignments are paused." :
+              !modelConnections.data ? "Check your model connection before submitting." :
+              assignmentModel && assignmentModel.source !== "local"
+                ? "Your objective and specialist instructions will be sent to " +
+                  ({chatgpt:"ChatGPT",openai:"OpenAI",anthropic:"Claude",gemini:"Gemini"} as Record<string,string>)[assignmentModel.source] +
+                  " · " + assignmentModel.model + ". Provider usage may be billed."
+                : "Your objective and specialist instructions run locally on " + (assignmentModel?.model ?? "gemma3:4b") + "."}
+            {" "}<a href="/ai">Review AI settings</a>
+          </p>}
+          {createTask.isError && <p role="alert">{createTask.error.message}</p>}
           <label>
             Agent
             <select
               value={agentId}
               onChange={(event) => setAgentId(event.target.value)}
             >
-              {dashboard.data?.agents.map((agent) => (
+              {tier !== "OWNER" && dashboard.data?.agents.length === 0 &&
+                 <option value="planning_agent">Planning Agent</option>}
+              {dashboard.data?.agents.filter(agent => tier === "OWNER" || ["planning_agent", "testing_agent", "review_agent", "documentation_agent"].includes(agent.id)).map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.displayName}
                 </option>
@@ -1164,8 +1185,8 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
               <option value="urgent">Urgent</option>
             </select>
           </label>
-          <button disabled={createTask.isPending} type="submit">
-            Assign specialist task
+          <button disabled={createTask.isPending || (tier !== "OWNER" && (!modelConnections.data || modelConnections.data.stopped))} type="submit">
+            {tier === "OWNER" ? "Assign specialist task" : createTask.isPending ? "Specialist is working…" : "Run text assignment"}
           </button>
         </form>
 
@@ -1178,7 +1199,8 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
               </p>
               <h3>{task.title}</h3>
               <p>{task.objective}</p>
-              <div className="button-row">
+              {task.resultSummary && <p style={{whiteSpace:"pre-wrap"}}>{task.resultSummary}</p>}
+              {tier === "OWNER" && <div className="button-row">
                 <button
                   disabled={task.status === "completed" || completeTask.isPending}
                   type="button"
@@ -1186,7 +1208,7 @@ export const AgentsPage = ({ apiClient }: { apiClient: ApiClient }) => {
                 >
                   Mark complete
                 </button>
-              </div>
+              </div>}
             </article>
           ))}
         </section>

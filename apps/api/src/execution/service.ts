@@ -1,3 +1,4 @@
+import type { CommercialEngineering } from "../commercial/engineering.js";
 import {
   CreateExecutionRequestSchema,
   NativeCapabilityDispatchRequestSchema,
@@ -225,6 +226,8 @@ export class ExecutionService {
     readonly engineeringScopeVerifier?: EngineeringExecutionScopeVerifier,
     readonly engineeringPlacement?: EngineeringExecutionPlacementResolver,
   ) {}
+
+  customerEngineering?: CommercialEngineering;
 
   async create(input: {
     ownerId: string;
@@ -482,6 +485,8 @@ export class ExecutionService {
       patchInput?.patchId ??
       validationInput?.validationRunId ??
       crypto.randomUUID();
+    if (this.customerEngineering && engineeringInput)
+      await this.customerEngineering.checkExecution(input.ownerId, workspace, device, engineeringInput);
     const action = ProposedActionSchema.parse({
       actionId,
       toolName: engineeringInput?.capability ?? parsed.toolName,

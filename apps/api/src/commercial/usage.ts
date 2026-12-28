@@ -1,9 +1,14 @@
+import { workspaceLimits } from "@alexa-control/shared";
 import { ProductAccountSchema } from "@alexa-control/shared";
 import { z } from "zod";
 import type { PostgresDatabase } from "../persistence/database.js";
 import { ApiSecurityError } from "../identity/errors.js";
 import { CommercialPlanStore } from "./plans.js";
 import { resolveProductEntitlements } from "./entitlements.js";
+import {
+  readLocalComputeAdmission,
+  type LocalComputeContext,
+} from "./compute-runtime.js";
 
 const safeUnits = z.number().int().min(1).max(1_000_000_000);
 const allocationSchema = z
@@ -100,7 +105,13 @@ export class CommercialUsageService {
         })
       : undefined;
   }
-  async reserve(ownerId: string, requestId: string, units: number) {
+  async reserve(
+    ownerId: string,
+    requestId: string,
+    units: number,
+    forAgent = false,
+    compute?: LocalComputeContext,
+  ) {
     z.uuid().parse(ownerId);
     z.uuid().parse(requestId);
     safeUnits.parse(units);
@@ -116,11 +127,45 @@ export class CommercialUsageService {
         (account.validUntil && Date.parse(account.validUntil) <= Date.now())
       )
         throw denial("Commercial account is inactive.");
+      let localAdmission;
+      if (compute) {
+        if (!forAgent) throw denial("Local compute requires an agent reservation.");
+        await this.database.pool.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          ["compute:" + ownerId],
+        );
+        localAdmission = await readLocalComputeAdmission(
+          this.database,
+          ownerId,
+          compute,
+        );
+      }
       const existing = await this.reservation(ownerId, requestId);
       if (existing) {
-        if (existing.units !== units || existing.state !== "RESERVED")
+        if (compute || existing.units !== units || existing.state !== "RESERVED")
           throw denial("Reservation identity is unavailable.");
         return existing;
+      }
+      if (forAgent) {
+        const cap = workspaceLimits[account.plan].agents;
+        const count = await this.database.pool.query<{ used: string }>(
+          "SELECT count(*) AS used FROM commercial_usage_reservations WHERE owner_id=$1 AND state='RESERVED'",
+          [ownerId],
+        );
+        if (
+          cap === null ||
+          !entitlements.features.includes("agents") ||
+          !entitlements.models.includes("customer-ollama/gemma3:4b") ||
+          !(
+            Number(count.rows[0]?.used) <
+            Math.min(
+              cap,
+              entitlements.limits.agentConcurrency,
+              localAdmission?.slots ?? Number.MAX_SAFE_INTEGER,
+            )
+          )
+        )
+          throw denial("No customer inference slot or eligible model is available.");
       }
       const usage = await this.database.pool.query<{ daily: string; monthly: string }>(
         `SELECT coalesce(sum(CASE WHEN created_at >= date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' THEN coalesce(charged_units,units) ELSE 0 END),0)::text daily, coalesce(sum(coalesce(charged_units,units)),0)::text monthly FROM commercial_usage_reservations WHERE owner_id=$1 AND state != 'CANCELLED' AND created_at >= date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
@@ -152,8 +197,16 @@ export class CommercialUsageService {
           [ownerId, grant.grantId, grant.units],
         );
       await this.database.pool.query(
-        "INSERT INTO commercial_usage_reservations(owner_id,request_id,units,state,allocations) VALUES($1,$2,$3,'RESERVED',$4)",
-        [ownerId, requestId, units, JSON.stringify(allocations)],
+        "INSERT INTO commercial_usage_reservations(owner_id,request_id,units,state,allocations,compute_company_id,compute_workload,compute_policy_version) VALUES($1,$2,$3,'RESERVED',$4,$5,$6,$7)",
+        [
+          ownerId,
+          requestId,
+          units,
+          JSON.stringify(allocations),
+          compute?.companyId ?? null,
+          compute?.workload ?? null,
+          localAdmission?.version ?? null,
+        ],
       );
       return reservationSchema.parse({
         ownerId,
@@ -164,6 +217,39 @@ export class CommercialUsageService {
         allocations,
       });
     });
+  }
+  async checkLocal(ownerId: string, requestId: string, compute: LocalComputeContext) {
+    const admission = await readLocalComputeAdmission(this.database, ownerId, compute);
+    const result = await this.database.pool.query<{
+      used: string;
+      owned: boolean;
+      account: unknown;
+      plan: unknown;
+    }>(
+      `SELECT (SELECT count(*) FROM commercial_usage_reservations WHERE owner_id=$1 AND state='RESERVED')::text AS used,
+       EXISTS(SELECT 1 FROM commercial_usage_reservations WHERE owner_id=$1 AND request_id=$2 AND compute_company_id=$3 AND compute_workload=$4 AND state='RESERVED') AS owned,
+       c.record account,p.record plan FROM commercial_accounts c LEFT JOIN commercial_plan_configurations p ON p.plan=c.record->>'plan' WHERE c.owner_id=$1`,
+      [ownerId, requestId, compute.companyId, compute.workload],
+    );
+    const row = result.rows[0];
+    const account = ProductAccountSchema.safeParse(row?.account);
+    const entitlements = resolveProductEntitlements(row?.account, row?.plan);
+    if (
+      !row?.owned ||
+      !account.success ||
+      account.data.ownerId !== ownerId ||
+      !entitlements?.features.includes("agents") ||
+      !entitlements.models.includes("customer-ollama/gemma3:4b") ||
+      !Number.isSafeInteger(Number(row.used)) ||
+      Number(row.used) >
+        Math.min(
+          admission.slots,
+          entitlements.limits.agentConcurrency,
+          workspaceLimits[account.data.plan].agents ?? 0,
+        )
+    )
+      throw denial("Local compute access or concurrency changed.");
+    return admission;
   }
   async settle(ownerId: string, requestId: string, charge: number, cancel = false) {
     z.uuid().parse(ownerId);
@@ -197,7 +283,7 @@ export class CommercialUsageService {
         if (result.rowCount !== 1) throw denial("Reservation grant is unavailable.");
       }
       await this.database.pool.query(
-        "UPDATE commercial_usage_reservations SET state=$3,charged_units=$4 WHERE owner_id=$1 AND request_id=$2",
+        "UPDATE commercial_usage_reservations SET state=$3,charged_units=$4,compute_finished_at=CASE WHEN compute_company_id IS NOT NULL THEN now() ELSE NULL END WHERE owner_id=$1 AND request_id=$2",
         [ownerId, requestId, state, charge],
       );
       return reservationSchema.parse({ ...reservation, state, chargedUnits: charge });

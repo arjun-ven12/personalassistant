@@ -70,7 +70,9 @@ const ReviewSchema = z
   })
   .strict();
 
-const operationInputSchemas = {
+const operationInputSchemas: Record<string, z.ZodType> = {
+  "repository.inspect": z.object({}).strict(),
+  "repository.validate": z.object({}).strict(),
   "repository.search": EngineeringSearchRequestSchema,
   "repository.file_read": EngineeringFileReadRequestSchema,
   "repository.file_create": EngineeringFileCreateRequestSchema,
@@ -234,6 +236,7 @@ export class AIRouterEngineeringTaskWorker implements EngineeringTaskWorker {
     });
     const observations: Array<{ capability: string; output: string }> = [];
     const readHashes = new Map<string, string>();
+    const readBounds = new Map<string, {start: number; end: number}>();
     const filesChanged = new Set<string>();
     let validationStatus: "PASS" | "FAIL" | "ERROR" | "NOT_CONFIGURED" | undefined;
     let validationReportId: string | null = null;
@@ -264,6 +267,61 @@ export class AIRouterEngineeringTaskWorker implements EngineeringTaskWorker {
       const roundProposalSchema = synthesizeReadOnly
         ? proposalSchema.extend({ operations: proposalSchema.shape.operations.max(0) })
         : proposalSchema;
+      const proposalJson = z.toJSONSchema(roundProposalSchema);
+      // Give constrained local decoders the same capability/input pairs as the
+      // signed gateway. The gateway still independently validates each action.
+      // Small local models repeatedly requested already observed reads or tried
+      // to create existing files. Bound the next proposal to one evidenced edit.
+      const lastRead = [...readHashes].at(-1);
+      const choices = allowedCapabilities.flatMap(capability => {
+        if (lastRead && allowedCapabilities.includes("repository.file_patch") &&
+            (!filesChanged.size || localFailedValidation) && capability !== "repository.file_patch") return [];
+        if (localFailedValidation && !lastRead && allowedCapabilities.includes("repository.file_read") &&
+            capability !== "repository.file_read") return [];
+        if (filesChanged.size && !localFailedValidation && allowedCapabilities.includes("repository.validate") &&
+            capability !== "repository.validate") return [];
+        const action = (inputSchema: z.ZodType) => z.object({
+          capability: z.literal(capability), input: inputSchema,
+        }).strict();
+        if (capability === "repository.file_patch") {
+          return [...readHashes].map(([path, hash]) => {
+            const bounds = readBounds.get(path);
+            const hunks = bounds ? z.array(z.object({
+              startLine: z.number().int().min(bounds.start).max(bounds.end),
+              endLine: z.number().int().min(bounds.start - 1).max(bounds.end),
+              replacement: z.string().max(131_072),
+            }).strict()).min(1).max(3) : EngineeringPatchSchema.shape.hunks.max(3);
+            return action(z.object({
+              patch: EngineeringPatchSchema.extend({
+                path: z.literal(path),
+                expectedSha256: z.literal(hash),
+                hunks,
+              }),
+            }).strict());
+          });
+        }
+        if (capability === "repository.file_create" && readHashes.size) return [];
+        if (capability === "repository.validate" && !filesChanged.size) return [];
+        if (["repository.inspect","repository.git_status"].includes(capability) &&
+            observations.some(item => item.capability === capability)) return [];
+        return [action(operationInputSchemas[capability] ?? ProposedOperationSchema.shape.input)];
+      });
+      if (choices.length && !synthesizeReadOnly && proposalJson.properties?.operations) {
+        Object.assign(proposalJson.properties.operations, {
+          minItems: 1, maxItems: 1,
+          items: choices.length === 1 ? z.toJSONSchema(choices[0]!) : {anyOf: choices.map(choice => {
+            const { $schema, ...shape } = z.toJSONSchema(choice);
+            void $schema;
+            return shape;
+          })},
+        });
+      }
+      if (proposalJson.properties?.artifacts && !synthesizeReadOnly)
+        Object.assign(proposalJson.properties.artifacts,{maxItems:0});
+      if (proposalJson.properties?.artifacts && !input.task.readOnly) {
+        Object.assign(proposalJson.properties.artifacts, {type:"array",maxItems:0,items:{type:"object",properties:{},additionalProperties:false}});
+      }
+      if (proposalJson.properties?.summary) Object.assign(proposalJson.properties.summary,{maxLength:270});
       const actualContext = JSON.stringify({objective: {title: input.objective.title,
         description: input.objective.description, acceptanceCriteria: input.objective.acceptanceCriteria},
         task: {title: input.task.title, description: input.task.description, acceptanceCriteria: input.task.acceptanceCriteria},
@@ -412,7 +470,7 @@ export class AIRouterEngineeringTaskWorker implements EngineeringTaskWorker {
           jsonSchema: z.toJSONSchema(roundProposalSchema),
           schemaName: "engineering_agent_proposal_v1",
         },
-        { signal: input.signal, ...(athenaCoder ? { athenaCoder } : {}) },
+        { signal: input.signal, engineeringOutput: proposalJson, engineeringScope: {ownerId: input.objective.ownerId, companyId: input.objective.companyId, objectiveId: input.objective.id}, ...(athenaCoder ? { athenaCoder } : {}) },
       );
       for (const attempt of response.attempts ?? []) modelAttempts.push({providerId: attempt.providerId, modelId: attempt.modelId, status: attempt.status,
         ...(attempt.latencyMs === undefined ? {} : {latencyMs: attempt.latencyMs}), ...(attempt.athenaCoder ? {athenaCoder: attempt.athenaCoder} : {})});
@@ -556,6 +614,15 @@ export class AIRouterEngineeringTaskWorker implements EngineeringTaskWorker {
             .safeParse(result.output);
           if (output.success) {
             readHashes.set(output.data.path, output.data.sha256);
+            const start = output.data.startLine ?? 1;
+            if (output.data.endLine && output.data.endLine >= start && output.data.content !== undefined) {
+              const visible = output.data.content.slice(0, 12_000).split("\n");
+              // A terminating newline is not a second line of code to replace.
+              if (visible.length > 1 && visible.at(-1) === "") visible.pop();
+              readBounds.set(output.data.path, {
+                start, end: Math.min(output.data.endLine, start + visible.length - 1),
+              });
+            } else readBounds.delete(output.data.path);
             observation = JSON.stringify({
               ...output.data,
               content: output.data.content?.slice(0, 12_000),
@@ -605,13 +672,17 @@ export class AIRouterEngineeringTaskWorker implements EngineeringTaskWorker {
             operation.capability === "repository.file_patch"
               ? EngineeringPatchSchema.parse(operation.input.patch).path
               : operation.input.path;
-          if (typeof changedPath === "string") readHashes.delete(changedPath);
+          if (typeof changedPath === "string") {
+            readHashes.delete(changedPath);
+            readBounds.delete(changedPath);
+          }
         }
         for (const file of result.filesChanged ?? []) filesChanged.add(file);
         if (result.diffSummary) diffSummary = result.diffSummary;
         if (result.validationStatus) {
           validationStatus = result.validationStatus;
-          if (result.validationStatus !== "PASS" && response.providerId === "athena_coder") localFailedValidation = true;
+          localFailedValidation = result.validationStatus !== "PASS" &&
+            (response.providerId === "athena_coder" || response.providerId === "customer-ollama");
         }
         if (result.validationReportId) validationReportId = result.validationReportId;
       }
@@ -752,7 +823,7 @@ export class AIRouterEngineeringTaskWorker implements EngineeringTaskWorker {
         jsonSchema: z.toJSONSchema(ReviewSchema),
         schemaName: "engineering_independent_review_v1",
       },
-      { signal: input.signal },
+      { signal: input.signal, engineeringScope: {ownerId: input.objective.ownerId, companyId: input.objective.companyId, objectiveId: input.objective.id} },
     );
     return response.outcome === "SUCCESS" && response.structuredOutput
       ? ReviewSchema.parse(response.structuredOutput)

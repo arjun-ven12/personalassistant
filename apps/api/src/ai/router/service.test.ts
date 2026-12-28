@@ -246,3 +246,29 @@ describe("AIRouterService", () => {
     expect(calls).toBe(1);
   });
 });
+
+it("uses only the consented ChatGPT project route and rejects local-only policy", async () => {
+  const {router}=await makeRouter();
+  const scope={ownerId:crypto.randomUUID(),companyId:crypto.randomUUID(),objectiveId:crypto.randomUUID()};
+  const invoke=vi.fn(async()=>({
+    requestId:crypto.randomUUID(),providerId:"customer-chatgpt",modelId:"example",status:"SUCCESS" as const,
+    structuredOutput:{summary:"reviewed"},latencyMs:1,
+  }));
+  const {OllamaProvider}=await import("../providers/ollama.js");
+  const {OllamaLocalRuntime}=await import("../../local-ai/runtime.js");
+  const provider=new OllamaProvider(new OllamaLocalRuntime("http://127.0.0.1:11589"));
+  router.customerEngineering=async()=>({provider,invoke,sharing:{
+    source:"chatgpt",model:"example",connectionId:crypto.randomUUID(),consent:"engineering-project-v1",
+  }});
+  router.setCompanyDataPolicyResolver(async()=>({routing:"ANY_APPROVED",sensitivity:"INTERNAL",approvedCloudProviderIds:[]}));
+  const run=(allowCloud:boolean)=>router.executeStructured({
+    purpose:"CODING",objectiveId:scope.objectiveId,allowCloud,outputMode:"STRUCTURED",
+    input:[{role:"user",content:[{type:"text",text:"Review this example."}]}],
+    schemaName:"engineering_agent_proposal_v1",schema:z.object({summary:z.string()}),
+  },{engineeringScope:scope});
+  expect(await run(true)).toMatchObject({providerId:"customer-chatgpt",modelId:"example",structuredOutput:{summary:"reviewed"}});
+  await expect(run(false)).rejects.toThrow();
+  router.setCompanyDataPolicyResolver(async()=>({routing:"LOCAL_ONLY",sensitivity:"INTERNAL",approvedCloudProviderIds:[]}));
+  await expect(run(true)).rejects.toThrow();
+  expect(invoke).toHaveBeenCalledTimes(1);
+});

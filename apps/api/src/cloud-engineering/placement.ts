@@ -5,6 +5,14 @@ import type { EngineeringExecutionPlacementResolver } from "../execution/service
 import type { EngineeringGitHubStore } from "./github-store.js";
 import type { EngineeringGitHubService } from "./github.js";
 
+const objectiveOperations = new Set<EngineeringTransportRequest["capability"]>([
+  "repository.inspect", "repository.worktree_create", "repository.worktree_inspect",
+  "repository.run_command", "repository.install_dependencies", "repository.prepare_commit", "repository.integrate_commit",
+  "repository.file_read", "repository.resolve_additive_docs_conflict", "repository.integration_diff",
+  "repository.merge_candidate", "repository.dev_server_start", "repository.dev_server_stop",
+  "repository.dev_server_restart", "repository.dev_server_status",
+]);
+
 /** Company-scoped registered GitHub repos route only to fresh trusted workers. */
 export class RegisteredEngineeringPlacementResolver implements EngineeringExecutionPlacementResolver {
   constructor(
@@ -19,15 +27,38 @@ export class RegisteredEngineeringPlacementResolver implements EngineeringExecut
     ownerId: string;
     request: EngineeringTransportRequest;
   }): Promise<{ type: "MAC" } | { type: "CLOUD"; workerDeviceId: string }> {
-    if (input.request.taskId) {
+    // Project bootstrap uses the repository identity before an objective exists.
+    const bootstrap = input.request.capability === "repository.initialize_project" &&
+      input.request.taskId === input.request.repositoryId && input.request.engineeringWorkspaceId === null;
+    if (input.request.taskId && !bootstrap) {
       const task = await this.tasks?.findTask(
         input.ownerId,
         input.request.companyId,
         input.request.taskId,
       );
-      if (!task)
-        throw Error("Canonical Engineering task is unavailable for placement.");
-      if (task.taskType === "MAC_NATIVE") return { type: "MAC" };
+      if (!task) {
+        // Integration and preview use the completed objective ID, not an
+        // individual task ID. Retain the normal repository placement below.
+        const { companyId, repositoryId, taskId, agentId, capability } = input.request;
+        const scopedInstall = capability !== "repository.install_dependencies" ||
+          Boolean(input.request.engineeringWorkspaceId && input.request.worktreeLocator);
+        const objective = agentId && scopedInstall && objectiveOperations.has(capability)
+          ? await this.tasks?.findObjective(input.ownerId, companyId, taskId) : undefined;
+        if (!objective || objective.repositoryId !== repositoryId)
+          throw Error("Canonical Engineering task is unavailable for placement.");
+        const tasks = await this.tasks!.listTasks(input.ownerId, companyId, taskId);
+        const author = tasks.some(item => item.status === "COMPLETE" && !item.readOnly &&
+          item.assignedAgentId === agentId);
+        // A repair reopens the objective. Only the registered base inspection
+        // is permitted while the new task is active, before any edits.
+        const repairInspection = capability === "repository.worktree_inspect" &&
+          Boolean(input.request.engineeringWorkspaceId && input.request.worktreeLocator) &&
+          tasks.some(item => item.status === "ACTIVE" && item.repairBaseCommit &&
+            item.repairIntegrationWorkspaceId === input.request.engineeringWorkspaceId);
+        if (!author || (objective.status !== "COMPLETED" && !repairInspection))
+          throw Error("Canonical Engineering task is unavailable for placement.");
+      }
+      if (task?.taskType === "MAC_NATIVE") return { type: "MAC" };
     }
     const registrations = await this.githubStore.list(
       input.ownerId,

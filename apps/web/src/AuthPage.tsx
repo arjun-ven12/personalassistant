@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 
@@ -12,6 +13,7 @@ export const AuthPage = ({
 }) => {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"login" | "customer" | "register">("login");
+  const [visible, setVisible] = useState(false);
   const signup = useQuery({
     queryKey: ["commercial-signup-status"],
     queryFn: apiClient.getCommercialSignupStatus,
@@ -96,13 +98,21 @@ export const AuthPage = ({
           </label>
           <label>
             Password
+            <span style={{position:"relative",display:"block"}}>
             <input
               autoComplete={mode === "login" ? "current-password" : "new-password"}
               minLength={mode !== "login" ? 12 : undefined}
               name="password"
               required
-              type="password"
+              type={visible ? "text" : "password"}
+              style={{paddingRight: 48, width:"100%"}}
             />
+            <button type="button" aria-label={visible ? "Hide password" : "Show password"}
+              style={{position:"absolute",right:0,top:0,height:"100%",width:44,background:"transparent",color:"inherit",border:0}}
+              onClick={() => setVisible(!visible)}>
+              {visible ? <EyeOff size={18}/> : <Eye size={18}/>}
+            </button>
+            </span>
           </label>
           {mode !== "login" ? (
             <p className="field-help">

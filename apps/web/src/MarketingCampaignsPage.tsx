@@ -2,6 +2,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  Plus,
+  ArrowRight,
   CircleDollarSign,
   Eye,
   FileText,
@@ -85,8 +88,13 @@ const StructuredValue = ({ value, depth = 0 }: { value: unknown; depth?: number 
   return <span className="marketing-artifact-null">Unsupported value</span>;
 };
 
-export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) => {
-  const researchTool = useQuery({ queryKey: ["marketing-research-tool"], queryFn: apiClient.getMarketingResearchTool, retry: false, refetchInterval: 15_000 });
+export const MarketingCampaignsPage = ({ apiClient, privateWorkspace = true, canDraft = true }: {
+  apiClient: ApiClient;
+  privateWorkspace?: boolean;
+  canDraft?: boolean;
+}) => {
+  const [showDraft, setShowDraft] = useState(true);
+  const researchTool = useQuery({ queryKey: ["marketing-research-tool"], enabled: privateWorkspace, queryFn: apiClient.getMarketingResearchTool, retry: false, refetchInterval: 15_000 });
   const researchMissing = researchTool.error instanceof ApiClientError && researchTool.error.status === 404;
   const researchSetup = useMutation({
     mutationFn: async (action: "register" | "review" | "activate") => {
@@ -105,6 +113,7 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
   const [draftError, setDraftError] = useState<string | null>(null);
   const campaigns = useQuery({
     queryKey: ["marketing-campaigns"],
+    enabled: canDraft,
     queryFn: apiClient.getMarketingCampaigns,
     refetchInterval: 15_000,
     refetchIntervalInBackground: true,
@@ -119,8 +128,14 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
       channels: ["WEB"], constraints: ["Draft-only business audit. No publishing, advertising spend or customer messages."],
       modelBudgetCredits: 20, toolBudgetMinor: 0, adBudgetMinor: 0,
     })),
-    onSuccess: async result => { setSelectedId(result.id); setDraftError(null); await campaigns.refetch(); },
-    onError: () => setDraftError("Draft could not be saved. Retry preserves the same request identity."),
+    onSuccess: async result => {
+      setSelectedId(result.id);
+      setDraftError(null);
+      setShowDraft(false);
+      await campaigns.refetch();
+    },
+    onError: error => setDraftError(error instanceof ApiClientError && error.code === "WORKSPACE_LIMIT"
+      ? "You’ve reached your campaign limit." : "Draft could not be saved. Try again to retry the same request."),
   });
   const control = useMutation({
     mutationFn: async (input: { id: string; action: "start" | "pause" }) => input.action === "start"
@@ -185,15 +200,25 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
         <div>
           <span className="eyebrow"><Megaphone size={14} /> Marketing</span>
           <h1>Campaigns</h1>
-          <p>Review campaign drafts, work state, stored assets, governance, costs, and verified previews.</p>
+          <p>Plan a campaign and review its deliverables.</p>
+          {!privateWorkspace && <p>Saving a campaign draft does not send your brief to ChatGPT.</p>}
         </div>
+        {canDraft && <div className="campaign-actions">
         <button className="marketing-refresh" onClick={() => void campaigns.refetch()} type="button">
           <RefreshCw size={15} /> Refresh
         </button>
+        <button type="button" aria-expanded={showDraft} onClick={() => {
+          if (!showDraft && createDraft.isSuccess) {
+            setTitle(""); setProduct(""); setAudience(""); setObjectiveType("MARKET_RESEARCH");
+            reviseDraft();
+          }
+          setShowDraft(!showDraft);
+        }}>{showDraft ? "Hide form" : <><Plus size={16}/> New campaign</>}</button>
+        </div>}
       </header>
 
-      <section className="marketing-section" aria-label="Research provider setup">
-        <h2>Research provider</h2>
+      {privateWorkspace && <details className="marketing-section campaign-research">
+        <summary>Research provider <ChevronDown size={16}/></summary>
         <p>Research sends this company’s campaign brief through approved AIRouter models and web search. Existing company privacy, spending, approval and emergency-stop policies apply.</p>
         {researchMissing ? <p>Research adapter is not registered in this company.</p> : researchTool.data ? <>
           <p>{researchTool.data.tool.id} · version {researchTool.data.tool.version} · {researchTool.data.tool.riskLevel} · {researchTool.data.tool.approvalRequirement}</p>
@@ -206,27 +231,33 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
         {researchSetup.isError ? <p role="alert">{researchSetup.error instanceof ApiClientError && researchSetup.error.code === "EMERGENCY_STOP_ACTIVE"
           ? "Emergency stop is active. Research setup is paused."
           : "Research setup failed. Refresh and verify its current review state before retrying."}</p> : null}
-      </section>
+      </details>}
 
-      <form className="marketing-section" aria-label="Create campaign draft" onSubmit={event => { event.preventDefault(); createDraft.mutate(); }}>
-        <h2>Create campaign draft</h2>
-        <label>Title <input maxLength={160} required value={title} disabled={createDraft.isPending} onChange={event => { setTitle(event.target.value); reviseDraft(); }} /></label>
-        <label>Product or business <input maxLength={160} required value={product} disabled={createDraft.isPending} onChange={event => { setProduct(event.target.value); reviseDraft(); }} /></label>
-        <label>Audience <input maxLength={1000} value={audience} disabled={createDraft.isPending} onChange={event => { setAudience(event.target.value); reviseDraft(); }} /></label>
-        <label>Objective <select value={objectiveType} disabled={createDraft.isPending} onChange={event => { setObjectiveType(event.target.value); reviseDraft(); }}>
-          <option value="MARKET_RESEARCH">Market research</option><option value="BRAND_PACKAGE">Brand direction</option>
-          <option value="LAUNCH_CAMPAIGN">Launch campaign</option><option value="SOCIAL_CAMPAIGN">Social campaign draft</option><option value="BUSINESS_IMPROVEMENT">Business improvement</option>
-        </select></label>
-        <p>Save a draft with 20 internal Workforce credits. Model spending remains subject to existing company policies. Publishing and advertising spend are disabled.</p>
-        <button type="submit" disabled={createDraft.isPending || createDraft.isSuccess || !title.trim() || !product.trim()}>{createDraft.isPending ? "Saving…" : "Save campaign draft"}</button>
+      {!canDraft && <p role="status" className="marketing-notice">Campaigns aren’t enabled for this account. Review your access in Settings.</p>}
+      {showDraft && <form className="marketing-section campaign-brief" aria-label="Create campaign draft"
+        onSubmit={event => { event.preventDefault(); if (canDraft && !createDraft.isPending) createDraft.mutate(); }}>
+        <header><h2>New campaign</h2><span>Draft only</span></header>
+        <fieldset disabled={!canDraft || createDraft.isPending}>
+          <label>Campaign title <input maxLength={160} required placeholder="Spring product launch" value={title} onChange={event => { setTitle(event.target.value); reviseDraft(); }} /></label>
+          <label>Product or business <input maxLength={160} required placeholder="e.g. A project planner for small teams" value={product} onChange={event => { setProduct(event.target.value); reviseDraft(); }} /></label>
+          <label>Objective <select value={objectiveType} onChange={event => { setObjectiveType(event.target.value); reviseDraft(); }}>
+            <option value="MARKET_RESEARCH">Market research</option><option value="BRAND_PACKAGE">Brand direction</option>
+            <option value="LAUNCH_CAMPAIGN">Launch campaign</option><option value="SOCIAL_CAMPAIGN">Social campaign draft</option><option value="BUSINESS_IMPROVEMENT">Business improvement</option>
+          </select></label>
+          <label>Audience <small>Optional</small><input maxLength={1000} placeholder="e.g. Independent designers" value={audience} onChange={event => { setAudience(event.target.value); reviseDraft(); }} /></label>
+        </fieldset>
+        <footer>
+          <p>20 Workforce credits for this draft. No publishing or ad spend.</p>
+          <button type="submit" disabled={!canDraft || createDraft.isPending || createDraft.isSuccess || !title.trim() || !product.trim()}>{createDraft.isPending ? "Saving…" : "Save draft"} <ArrowRight size={16}/></button>
+        </footer>
         {draftError ? <p role="alert">{draftError}</p> : null}
-      </form>
+      </form>}
 
-      {campaigns.isError ? (
-        <p className="marketing-notice error"><AlertTriangle size={15} /> Campaigns could not be loaded. No campaign state is shown.</p>
+      {canDraft && campaigns.isError ? (
+        <p className="marketing-notice error"><AlertTriangle size={15} /> Campaigns could not be loaded. Select Refresh to try again.</p>
       ) : null}
 
-      <div className="marketing-workspace">
+      {canDraft && campaigns.data && campaigns.data.campaigns.length > 0 ? <div className="marketing-workspace">
         <aside className="marketing-campaign-list" aria-label="Campaigns">
           <header><h2>Campaign drafts</h2><span>{campaigns.data?.campaigns.length ?? 0}</span></header>
           {campaigns.data?.campaigns.map((item) => (
@@ -262,11 +293,11 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
               </header>
 
               {detail.isError ? <p className="marketing-notice error"><AlertTriangle size={15} /> Campaign detail could not be verified. Summary data may be stale.</p> : null}
-              <div>
+              {privateWorkspace && <div>
                 <button type="button" disabled={control.isPending || !detail.data || detail.isError || ["CANCELLED", "PACKAGE_READY", "ACTIVE"].includes(campaign.status)} onClick={() => control.mutate({ id: campaign.id, action: "start" })}>Start / resume draft work</button>
                 <button type="button" disabled={control.isPending || !detail.data || detail.isError || campaign.status !== "ACTIVE"} onClick={() => control.mutate({ id: campaign.id, action: "pause" })}>Pause campaign</button>
                 {control.isError ? <p role="alert">Campaign action failed. Refresh to verify its stored state before retrying.</p> : null}
-              </div>
+              </div>}
               {recovery.isError ? <p role="alert">Recovery denied. Refresh and review the stored blocker before retrying.</p> : null}
               {unavailable.length ? <p className="marketing-notice warning"><AlertTriangle size={15} /> {unavailable.length} creative deliverable{unavailable.length === 1 ? " is" : "s are"} unavailable; no asset generation is claimed.</p> : null}
 
@@ -286,7 +317,7 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
                       <span className={`marketing-status status-${item.status.toLowerCase()}`}>{displayStatus(item.status)}</span>
                       <small>{item.approvalState === "NOT_REQUIRED" ? "No approval required" : `Approval ${displayStatus(item.approvalState)}`}</small>
                       {["READY", "RUNNING", "BLOCKED", "APPROVAL_READY"].includes(item.status) && item.blockerCode ? <small role="status">Blocked: {item.blockerCode}</small> : null}
-                      {item.status === "BLOCKED" && item.approvalState !== "REJECTED" && !item.engineeringObjectiveId &&
+                      {privateWorkspace && item.status === "BLOCKED" && item.approvalState !== "REJECTED" && !item.engineeringObjectiveId &&
                         !["LANDING_PAGE", "IMAGE_ASSET", "VIDEO_ASSET", "LAUNCH_PACKAGE"].includes(item.type) &&
                         (item.type !== "RESEARCH" || item.version < 3) ?
                         <button type="button" disabled={recovery.isPending || control.isPending || detail.isError || !detail.data}
@@ -320,7 +351,7 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
                         <StructuredValue value={selectedArtifact.content} />
                         <footer>
                           <code>Digest {selectedArtifact.contentDigest.slice(0, 16)}…</code>
-                          {selectedArtifact.type === "BRAND_STRATEGY" && selectedArtifact.status === "APPROVED" ?
+                          {privateWorkspace && selectedArtifact.type === "BRAND_STRATEGY" && selectedArtifact.status === "APPROVED" ?
                             <button type="button" disabled={brandMemory.isPending} onClick={() => brandMemory.mutate({ campaignId: campaign.id, digest: selectedArtifact.contentDigest })}>Save approved brand to memory</button> : null}
                           {brandMemory.isSuccess && brandMemory.variables?.campaignId === campaign.id && brandMemory.variables.digest === selectedArtifact.contentDigest ? <span>Approved brand memory saved.</span> : null}
                           {brandMemory.isError && brandMemory.variables?.campaignId === campaign.id && brandMemory.variables.digest === selectedArtifact.contentDigest ? <span role="alert">Brand memory was not saved. Refresh and verify the approved source before retrying.</span> : null}
@@ -364,7 +395,7 @@ export const MarketingCampaignsPage = ({ apiClient }: { apiClient: ApiClient }) 
             </>
           )}
         </article>
-      </div>
+      </div> : canDraft && !showDraft && !campaigns.isError && <p role="status">{campaigns.isLoading ? "Loading campaigns…" : "No campaigns yet."}</p>}
     </section>
   );
 };

@@ -1,3 +1,5 @@
+import type { UnitOfWork } from "../persistence/unit-of-work.js";
+import { checkWorkspaceLimit } from "../commercial/workspace-limits.js";
 import {
   MarketingArtifactSchema, MarketingCampaignSchema,
   type MarketingArtifact, type MarketingCampaign,
@@ -7,11 +9,30 @@ import type { Pool } from "pg";
 import { validMarketingArtifactTransition, type MarketingStore } from "./store.js";
 
 export class PostgresMarketingStore implements MarketingStore {
-  constructor(readonly pool: Pool) {}
+  constructor(readonly pool: Pool, private readonly transaction?: UnitOfWork) {}
 
   async createCampaign(value: MarketingCampaign) {
     const item = MarketingCampaignSchema.parse(value);
-    const result = await this.pool.query<{ record: unknown }>(
+    if (this.transaction) return this.transaction(`portfolio:${item.ownerId}`, async () => {
+      await checkWorkspaceLimit(this.pool, item.ownerId, "campaigns", item.idempotencyKey, item.companyId);
+      return this.insertCampaign(item);
+    });
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await checkWorkspaceLimit(client, item.ownerId, "campaigns", item.idempotencyKey, item.companyId);
+      const saved = await this.insertCampaign(item, client);
+      await client.query("COMMIT");
+      return saved;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  private async insertCampaign(item: MarketingCampaign, client: Pick<Pool,"query"> = this.pool) {
+    const result = await client.query<{ record: unknown }>(
       `INSERT INTO marketing_campaigns(owner_id,company_id,id,objective_id,idempotency_key,status,version,updated_at,record)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
        ON CONFLICT(owner_id,company_id,idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key

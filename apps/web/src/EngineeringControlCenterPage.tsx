@@ -1,3 +1,5 @@
+import { SharingNotice } from "./SharingNotice.js";
+import { ModelConnections } from "./ModelConnections.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -28,10 +30,23 @@ const duration = (milliseconds: number) => {
 
 export const EngineeringControlCenterPage = ({
   apiClient,
+  privateWorkspace = true,
+  canRead = true,
+  engineeringEnabled = false,
 }: {
+  privateWorkspace?: boolean;
+  canRead?: boolean;
+  engineeringEnabled?: boolean;
   apiClient: ApiClient;
 }) => {
   const client = useQueryClient();
+  const [cloudModel,setCloudModel]=useState("");
+  const [review,setReview]=useState(false);
+  const [confirming,setConfirming]=useState(false);
+  const [sharingError,setSharingError]=useState("");
+  const providers=useQuery({queryKey:["model-connections"],queryFn:apiClient.getModelConnections,
+    enabled:!privateWorkspace,refetchInterval:30000,retry:false});
+  const chat=providers.data?.connections.find(c=>c.source==="chatgpt");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [request, setRequest] = useState("");
   const [selfMode, setSelfMode] = useState(false);
@@ -49,17 +64,17 @@ export const EngineeringControlCenterPage = ({
   const lastAutoSelectedRun = useRef<string | null>(null);
   const deliveries = useQuery({
     queryKey: ["engineering-deliveries"],
-    queryFn: apiClient.getEngineeringDeliveries,
+    enabled: canRead, queryFn: apiClient.getEngineeringDeliveries,
     refetchInterval: 5_000,
   });
-  const dataset = useQuery({queryKey: ["engineering-dataset"], queryFn: apiClient.getEngineeringDatasetStats, refetchInterval: 30000});
+  const dataset = useQuery({enabled: privateWorkspace, queryKey: ["engineering-dataset"], queryFn: apiClient.getEngineeringDatasetStats, refetchInterval: 30000});
   const projects = useQuery({
     queryKey: ["engineering-projects"],
-    queryFn: apiClient.getEngineeringProjects,
+    enabled: canRead, queryFn: apiClient.getEngineeringProjects,
   });
   const sessions = useQuery({
     queryKey: ["engineering-project-sessions"],
-    queryFn: apiClient.getEngineeringProjectSessions,
+    enabled: canRead, queryFn: apiClient.getEngineeringProjectSessions,
   });
   const selectedProject = projects.data?.projects.find(
     (project) => project.repositoryId === repositoryId,
@@ -88,7 +103,7 @@ export const EngineeringControlCenterPage = ({
   const projectSession = useQuery({
     queryKey: ["engineering-project-session", activeSessionId],
     queryFn: () => apiClient.getEngineeringProjectSession(activeSessionId!),
-    enabled: composerMode === "PROJECT" && Boolean(activeSessionId),
+    enabled: privateWorkspace && composerMode === "PROJECT" && Boolean(activeSessionId),
   });
   useEffect(() => {
     if (composerMode === "PROJECT" && activeSessionId && deliveries.dataUpdatedAt) {
@@ -109,11 +124,11 @@ export const EngineeringControlCenterPage = ({
   });
   const workspaces = useQuery({
     queryKey: ["workspaces"],
-    queryFn: apiClient.getWorkspaces,
+    enabled: canRead, queryFn: apiClient.getWorkspaces,
   });
   const eligibleRoots = useMemo(
-    () => (workspaces.data ?? []).filter(isEligibleEngineeringRoot),
-    [workspaces.data],
+    () => (workspaces.data ?? []).filter(root => isEligibleEngineeringRoot(root) && (privateWorkspace || root.id.startsWith("customer-root-"))),
+    [workspaces.data, privateWorkspace],
   );
   useEffect(() => {
     if (!selectedId && deliveries.data?.deliveries[0])
@@ -125,7 +140,7 @@ export const EngineeringControlCenterPage = ({
   const center = useQuery({
     queryKey: ["engineering-control-center", selectedId],
     queryFn: () => apiClient.getEngineeringControlCenter(selectedId!),
-    enabled: Boolean(selectedId),
+    enabled: (privateWorkspace || engineeringEnabled) && Boolean(selectedId),
     refetchInterval: (query) => {
       const status = query.state.data?.delivery.status;
       return status &&
@@ -138,13 +153,13 @@ export const EngineeringControlCenterPage = ({
   const selfImprovement = useQuery({
     queryKey: ["self-improvement", selectedId],
     queryFn: () => apiClient.getSelfImprovement(selectedId!),
-    enabled: Boolean(selectedId && center.data?.delivery.selfImprovement),
+    enabled: privateWorkspace && Boolean(selectedId && center.data?.delivery.selfImprovement),
     refetchInterval: 5_000,
   });
   const integration = useQuery({
     queryKey: ["engineering-integration", integrationRunId],
     queryFn: () => apiClient.getEngineeringIntegration(integrationRunId!),
-    enabled: Boolean(integrationRunId),
+    enabled: privateWorkspace && Boolean(integrationRunId),
   });
   const refresh = async (
     data?: Awaited<ReturnType<ApiClient["getEngineeringControlCenter"]>>,
@@ -157,13 +172,14 @@ export const EngineeringControlCenterPage = ({
     await client.invalidateQueries({ queryKey: ["engineering-control-center"] });
   };
   const create = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (sharing?: {connectionId:string;model:string}) => {
       if (selfMode) {
         const idempotencyKey = selfRequestKey.current ?? crypto.randomUUID();
         selfRequestKey.current = idempotencyKey;
         return (await apiClient.createSelfImprovement({ request, acceptanceCriteria: [], idempotencyKey })).controlCenter;
       }
       return apiClient.createSoftwareObjective({
+        ...(sharing ? {sharing:{...sharing,source:"chatgpt",consent:"engineering-project-v1"}} : {}),
         request,
         projectName: projectName || null,
         repositoryId: mode === "EXISTING" ? repositoryId : null,
@@ -179,6 +195,7 @@ export const EngineeringControlCenterPage = ({
       selfRequestKey.current = null;
       setRequest("");
       setProjectName("");
+      setCloudModel("");
       await refresh(data);
     },
   });
@@ -267,9 +284,32 @@ export const EngineeringControlCenterPage = ({
       await refresh(data);
     },
   });
+  const canBuild = privateWorkspace || (engineeringEnabled && canRead && mode === "NEW" &&
+    eligibleRoots.some(root => root.id === rootId));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    create.mutate();
+    if (!canBuild || confirming || create.isPending) return;
+    setSharingError("");
+    if (cloudModel) setReview(true);
+    else create.mutate(undefined);
+  };
+  const confirmSharing = async (password:string) => {
+    if (!chat || !chat.models.includes(cloudModel) || !password || confirming) {
+      setSharingError("Check the ChatGPT connection and confirm your Athena password.");
+      setReview(false);
+      return;
+    }
+    setReview(false);
+    setConfirming(true);
+    try {
+      const challenge=await apiClient.createRecentAuthChallenge("modify_security_settings");
+      await apiClient.verifyRecentPassword({challengeId:challenge.challengeId,challengeToken:challenge.challengeToken,password});
+      create.mutate({model:cloudModel,connectionId:chat.connectionId});
+    } catch {
+      setSharingError("Could not confirm your Athena password. Try again.");
+    } finally {
+      setConfirming(false);
+    }
   };
   const data = composerMode === "PROJECT"
     ? currentProjectRun && center.data?.delivery.id === currentProjectRun.deliveryId
@@ -319,7 +359,15 @@ export const EngineeringControlCenterPage = ({
 
   return (
     <section className="engineering-control-center wide-page">
-      <details className="panel">
+      {!privateWorkspace && <ModelConnections apiClient={apiClient} mode="engineering"/>}
+      {review && <SharingNotice project={projectName.trim() || "New project"} model={cloudModel}
+        onClose={()=>setReview(false)} onConfirm={value=>void confirmSharing(value)}/>}
+      {!privateWorkspace && <section className="panel">
+        <h2>Engineering access</h2>
+        <p>{engineeringEnabled ? "Pair and approve your Mac in Devices, then select your local development root." : canRead ? "Your project lists are available. Building and modifying projects require an authorised execution environment for this account." : "Engineering access is disabled for this account."}</p>
+        {canRead && workspaces.isSuccess && <p>{eligibleRoots.length} eligible workspaces · {projects.data?.projects.length ?? 0} projects · {deliveryCount} deliveries · {sessions.data?.sessions.length ?? 0} sessions</p>}
+      </section>}
+      {privateWorkspace && <details className="panel">
         <summary>Engineering dataset</summary>
         {dataset.data ? <>
           <p>{dataset.data.eligibleExamples} eligible · {dataset.data.excludedExamples} excluded · {dataset.data.failedAttempts} failed attempts</p>
@@ -329,18 +377,31 @@ export const EngineeringControlCenterPage = ({
           <p>Frozen versions: {dataset.data.snapshots.map(value => `${value.key} (${value.members.length})`).join(", ") || "None"}</p>
           <p>Cloud performance comparison pending live baseline.</p>
         </> : <p>{dataset.isError ? "Dataset status unavailable." : "Loading dataset status…"}</p>}
-      </details>
+      </details>}
       <div className="engineering-command-row">
         <div className="engineering-composer-stack">
         <div className="engineering-mode-switch" role="tablist" aria-label="Engineering mode">
           <button aria-selected={composerMode === "DELIVERY"} onClick={() => setComposerMode("DELIVERY")} role="tab" type="button">New delivery</button>
-          <button aria-selected={composerMode === "PROJECT"} onClick={() => setComposerMode("PROJECT")} role="tab" type="button">Modify project</button>
+          <button disabled={!privateWorkspace} aria-selected={composerMode === "PROJECT"} onClick={() => setComposerMode("PROJECT")} role="tab" type="button">Modify project</button>
         </div>
         {composerMode === "DELIVERY" ? (
         <form className="panel engineering-request-form" onSubmit={submit}>
-          <label><input type="checkbox" checked={selfMode} onChange={(event) => {
+          {!privateWorkspace && <div className="ath-route">
+            <label htmlFor="project-model">Project model</label>
+            <select id="project-model" value={cloudModel} disabled={confirming || create.isPending}
+              onChange={event=>{setCloudModel(event.target.value);setSharingError("");}}>
+              <option value="">Local · {providers.data?.engineering?.model ?? "gemma3:4b"}</option>
+              {chat?.models.map(model=><option key={model} value={model}>ChatGPT · {model}</option>)}
+              {cloudModel && !chat?.models.includes(cloudModel) && <option value={cloudModel}>ChatGPT · reconnect required</option>}
+            </select>
+            {!chat && <a href="/ai">Connect ChatGPT in AI</a>}
+            {cloudModel && <small>Review sharing before this build starts.</small>}
+          </div>}
+          {sharingError && <p role="alert">{sharingError}</p>}
+          {providers.data?.stopped && <p role="alert">Emergency stop is active. Builds are paused.</p>}
+          {privateWorkspace && <label><input type="checkbox" checked={selfMode} onChange={(event) => {
             setSelfMode(event.target.checked); selfRequestKey.current = null;
-          }} /> Improve Athena itself</label>
+          }} /> Improve Athena itself</label>}
           {selfMode ? <p>Uses this company's registered Athena repository. Work stops at a reviewed update candidate.</p> : null}
           <div className="engineering-terminal-topline" aria-hidden="true">
             <span className="engineering-terminal-dots"><i /><i /><i /></span>
@@ -378,7 +439,7 @@ export const EngineeringControlCenterPage = ({
               value={mode}
             >
               <option value="NEW">New project</option>
-              <option value="EXISTING">Existing repository</option>
+              <option disabled={!privateWorkspace} value="EXISTING">Existing repository</option>
             </select>
             {mode === "NEW" ? (
               <select
@@ -412,14 +473,14 @@ export const EngineeringControlCenterPage = ({
             </> : null}
             <button
               disabled={
-                create.isPending ||
+                !canBuild || create.isPending || confirming || (!privateWorkspace && providers.data?.stopped) ||
                 !request ||
                 (!selfMode && mode === "NEW" && !rootId) ||
                 (!selfMode && mode === "EXISTING" && !repositoryId)
               }
               type="submit"
             >
-              <Plus size={16} /> {create.isPending ? "Starting…" : "Build"}
+              <Plus size={16} /> {create.isPending || confirming ? "Starting…" : cloudModel ? "Review and build" : "Build"}
             </button>
           </div>
           {create.isPending ? (
@@ -466,7 +527,7 @@ export const EngineeringControlCenterPage = ({
               {message}
             </p>
           ))}
-          {firstRunMessage ? <p className="notice">{firstRunMessage}</p> : null}
+          {privateWorkspace && firstRunMessage ? <p className="notice">{firstRunMessage}</p> : null}
         </form>
         ) : (
           <div className="panel engineering-request-form engineering-project-terminal">

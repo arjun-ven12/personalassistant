@@ -1,4 +1,6 @@
+import { ApiSecurityError } from "../identity/errors.js";
 import {
+  CreateSoftwareObjectiveRequestSchema,
   EngineeringControlCenterSchema,
   EngineeringDeliverySchema,
   EngineeringProjectRegistryEntrySchema,
@@ -77,11 +79,28 @@ export const registerEngineeringDeliveryRoutes = (
       );
     },
   );
-  app.post("/api/engineering-deliveries", { preHandler: mutate }, async (request) =>
-    EngineeringControlCenterSchema.parse(
-      await context.engineeringDelivery.create(scoped(request), request.body),
-    ),
-  );
+  app.post("/api/engineering-deliveries", { preHandler: mutate }, async (request) => {
+    const scope = scoped(request);
+    const input = CreateSoftwareObjectiveRequestSchema.parse(request.body);
+    await context.commercialEngineering?.checkBuild(scope.ownerId, input.developmentRootWorkspaceId);
+    if (input.sharing) {
+      const inference = context.agents.customerInference;
+      if (!inference || !context.commercialEngineering || input.repositoryId ||
+          !await context.commercialBoundary?.engineeringAccess(scope.ownerId) ||
+          await context.emergencyStopActive())
+        throw new ApiSecurityError(403,"PROJECT_SHARING_DENIED","ChatGPT requires an authorised new project and an active engineering environment.");
+      const policy = await context.companyData.resolveModelDataPolicy(scope.ownerId, scope.companyId, "INTERNAL");
+      if (policy.routing === "LOCAL_ONLY" || (policy.routing === "APPROVED_CLOUD" &&
+          !policy.approvedCloudProviderIds.includes("openai")))
+        throw new ApiSecurityError(403,"PROJECT_SHARING_DENIED","This workspace does not permit OpenAI for project data.");
+      await context.securityState.consumeGrant(context.security.getIdentity(request), "modify_security_settings");
+      await inference.authoriseProject(scope.ownerId, scope.companyId, scope.sessionId, input.sharing);
+      await context.governanceAudit({...scope, eventType:"COMMERCIAL_CONFIGURATION_UPDATED",
+        reason:"ChatGPT sharing authorised for one new engineering project.", outcome:"SUCCESS",
+        metadata:{provider:"chatgpt",model:input.sharing.model,consent:input.sharing.consent}});
+    }
+    return EngineeringControlCenterSchema.parse(await context.engineeringDelivery.create(scope, input));
+  });
   for (const action of ["run", "pause", "resume", "recover", "cancel"] as const)
     app.post(
       `/api/engineering-deliveries/:deliveryId/${action}`,

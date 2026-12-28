@@ -1,3 +1,4 @@
+import { checkWorkspaceLimit } from "../commercial/workspace-limits.js";
 import {
   WorkforceRuntimeMessageSchema,
   WorkforceRuntimeReviewSchema,
@@ -28,7 +29,11 @@ export class PostgresWorkforceRuntimeStore implements WorkforceRuntimeStore {
   }
   async claimExecution(ownerId: string, taskId: string, workerId: string, recovery = false) {
     const token = crypto.randomUUID();
-    const result = await this.pool.query(`UPDATE workforce_runtime_tasks
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await checkWorkspaceLimit(client, ownerId, "agents", taskId);
+    const result = await client.query(`UPDATE workforce_runtime_tasks
       SET execution_lease_token=$4,execution_lease_owner=$5,execution_lease_expires_at=clock_timestamp()+interval '60 seconds'
       WHERE owner_id=$1 AND id=$2
         AND company_id=COALESCE($3::uuid,(SELECT default_company_id FROM owners WHERE id=$1))
@@ -38,7 +43,14 @@ export class PostgresWorkforceRuntimeStore implements WorkforceRuntimeStore {
             AND (execution_lease_expires_at IS NOT NULL OR updated_at<clock_timestamp()-interval '15 minutes'))
             OR (status IN ('QUEUED','MATCHING','WAITING') AND execution_lease_expires_at IS NOT NULL))))
       RETURNING id`, [ownerId,taskId,companyScope.companyId(ownerId)??null,token,workerId,recovery]);
+      await client.query("COMMIT");
     return result.rowCount === 1 ? { taskId, token, workerId } : undefined;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
   async renewExecution(ownerId: string, lease: WorkforceExecutionLease) {
     const result = await this.pool.query(`UPDATE workforce_runtime_tasks

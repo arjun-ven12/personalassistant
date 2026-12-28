@@ -1,5 +1,4 @@
 const redirects: Record<string, string> = {
-  "/application-intelligence": "/applications?tab=adapters",
   "/audit": "/security?tab=audit",
   "/command-studio": "/automation?tab=demonstrations",
   "/commands": "/automation?tab=commands",
@@ -17,7 +16,6 @@ const redirects: Record<string, string> = {
   "/repositories": "/engineering?tab=repositories",
   "/semantic": "/memory?tab=retrieval",
   "/semantic-workspace": "/engineering?tab=indexing",
-  "/settings": "/security?tab=sessions",
   "/tasks": "/automation?tab=tasks",
   "/validations": "/engineering?tab=validation",
   "/workspaces": "/workspace",
@@ -26,6 +24,7 @@ const redirects: Record<string, string> = {
 
 export const legacyRoute = (pathname: string, search: string) => {
   const tab = new URLSearchParams(search).get("tab");
+  if (pathname === "/application-intelligence" || (pathname === "/applications" && tab === "adapters")) return "/applications";
   if (pathname === "/agents" && tab === "workflows") return "/workflows";
   if (pathname === "/agents" && tab === "skills") return "/skills";
   if (pathname === "/workspace" && tab === "applications") return "/applications";

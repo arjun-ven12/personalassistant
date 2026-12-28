@@ -1,3 +1,5 @@
+import { ComputeShortcut } from "./CloudCompute.js";
+import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -23,7 +25,7 @@ import {
 type Tab = "overview" | "active" | "drafts" | "completed";
 const key = () => `owner-${crypto.randomUUID()}`;
 
-export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
+export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiClient: ApiClient; privateWorkspace?: boolean }) => {
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["objectives"],
@@ -34,25 +36,34 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const business = useQuery({
     queryKey: ["business-operations"],
+    enabled: privateWorkspace,
     queryFn: apiClient.getBusinessOperations,
     refetchInterval: 15_000,
   });
   const businessOS = useQuery({
     queryKey: ["business-os-summary"],
+    enabled: privateWorkspace,
     queryFn: apiClient.getBusinessOSSummary,
     refetchInterval: 15_000,
   });
   const workforceRuntime = useQuery({
     queryKey: ["workforce-runtime", "objectives"],
+    enabled: privateWorkspace,
     queryFn: apiClient.getWorkforceRuntime,
     refetchInterval: 5_000,
     refetchIntervalInBackground: true,
     refetchOnWindowFocus: "always",
   });
+  const assignments = useQuery({
+    queryKey: ["agents-dashboard"],
+    queryFn: apiClient.getAgentsDashboard,
+    enabled: !privateWorkspace,
+    refetchInterval: 10_000,
+  });
   const [tab, setTab] = useState<Tab>("overview");
   const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(window.location.search).get("selected"));
   const onboardingObjective = new URLSearchParams(window.location.search).get("onboarding") === "1" ? client.getQueryData<OnboardingProfile>(["commercial-onboarding"])?.preferences.firstObjective : undefined;
-  const [creating, setCreating] = useState(Boolean(onboardingObjective));
+  const [creating, setCreating] = useState(privateWorkspace && Boolean(onboardingObjective));
   const [title, setTitle] = useState(onboardingObjective?.slice(0, 120) ?? "");
   const [outcome, setOutcome] = useState(onboardingObjective ?? "");
   const [metric, setMetric] = useState("");
@@ -203,6 +214,7 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
       });
   const current = data?.objectives.find((item) => item.id === selected) ?? filtered[0];
   const goal = current ? goals.get(current.executiveGoalId) : undefined;
+  const linkedIds = z.array(z.string().uuid()).max(100).catch([]).parse(goal?.linkedTaskIds);
   const projects =
     data?.projects
       .filter((item) => item.objectiveExecutionId === current?.id)
@@ -265,14 +277,15 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
         <div>
           <span className="eyebrow">Outcome operations</span>
           <h1>Objectives</h1>
+          {!privateWorkspace && <p>Reviewing saved results does not send them to ChatGPT.</p>}
           <p>
             Turn measurable outcomes into governed projects, workflows, and specialist
             work.
           </p>
         </div>
-        <button className="primary-action" onClick={() => setCreating(true)}>
+        {privateWorkspace && <button className="primary-action" onClick={() => setCreating(true)}>
           <Plus size={16} /> New objective
-        </button>
+        </button>}
       </header>
       <nav className="objectives-tabs" aria-label="Objective views">
         {(["overview", "active", "drafts", "completed"] as Tab[]).map((item) => (
@@ -312,6 +325,7 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
           <strong>{data?.summary.completed ?? 0}</strong>
         </div>
       </section>
+        {current && <ComputeShortcut key={current.id} apiClient={apiClient} scope={`objective:${current.id}`}/>}
       {creating ? (
         <form
           className="objective-composer"
@@ -457,7 +471,7 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
                     <h2>{goal.title}</h2>
                     <p>{goal.description}</p>
                   </div>
-                  <div className="objective-actions">
+                  {privateWorkspace && <div className="objective-actions">
                     <ContextualAskAlexa
                       kind="OBJECTIVE"
                       id={current.id}
@@ -502,8 +516,24 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
                         <XCircle size={14} /> Cancel
                       </button>
                     ) : null}
-                  </div>
+                  </div>}
                 </header>
+                {!privateWorkspace && linkedIds.length > 0 && (
+                  <section className="objective-assignments">
+                    <h3>Agent results · {linkedIds.length}</h3>
+                    {assignments.isError ? <button type="button" onClick={() => void assignments.refetch()}>Retry loading results</button> :
+                      linkedIds.map(id => {
+                        const task = assignments.data?.tasks.find(item => item.id === id);
+                        if (!task) return <p key={id}>{assignments.isPending ? "Loading assignment…" : "Assignment unavailable"}</p>;
+                        const specialist = assignments.data?.agents.find(agent => agent.id === task.agentId);
+                        return <article className="panel" key={id}>
+                          <small>{specialist?.displayName ?? task.agentId.replaceAll("_", " ")} · {task.status}</small>
+                          <h4>{task.title}</h4>
+                          <p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{task.resultSummary ?? "No result yet."}</p>
+                        </article>;
+                      })}
+                  </section>
+                )}
                 {mutate.isError ? (
                   <div role="alert">
                     Unable to update this objective. {mutate.error instanceof ApiClientError
@@ -773,7 +803,7 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
                 {modificationStatus ? (
                   <p className="objective-modification-result">{modificationStatus}</p>
                 ) : null}
-                <div className="objective-edit-toggle">
+                {privateWorkspace && <div className="objective-edit-toggle">
                   <button
                     onClick={() => {
                       setEditBudget(current.budgetCredits);
@@ -797,7 +827,7 @@ export const ObjectivesPage = ({ apiClient }: { apiClient: ApiClient }) => {
                   >
                     Modify objective
                   </button>
-                </div>
+                </div>}
                 {editing ? (
                   <form
                     className="objective-modifier"

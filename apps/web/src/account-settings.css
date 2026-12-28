@@ -1,0 +1,149 @@
+.account-settings {
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: clamp(16px, 3vw, 44px) 0 64px;
+  color: var(--text);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.account-settings :is(h1,h2,h3,p,dl,dd) { margin: 0; }
+.account-settings h1 { font-size: 30px; letter-spacing: -.035em; font-weight: 600; }
+.account-settings h2 { font-size: 19px; font-weight: 550; margin-bottom: 18px; }
+.account-settings p, .account-settings small { color: #a7aab6; line-height: 1.55; }
+.account-settings small { display: block; font-size: 13px; }
+.account-header, .account-plan, .account-sessions article {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.account-header { margin-bottom: 32px; }
+.account-avatar, .account-plan-icon {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  border-radius: 15px;
+  background: var(--accent-dim);
+  color: #a5baff;
+  font-size: 22px;
+  font-weight: 600;
+}
+.account-avatar { border-radius: 50%; background: #273354; }
+.account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.account-panel {
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: clamp(18px, 2vw, 28px);
+}
+.account-plan {
+  padding: 18px;
+  background: #192039;
+  border: 1px solid #6c8ef53b;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.account-plan strong { display: block; font-size: 20px; font-weight: 600; }
+.account-units { margin-left: auto; text-align: right; }
+.account-units strong { font-variant-numeric: tabular-nums; }
+.account-settings .account-disclosure,
+.account-product > details.commercial-admin {
+  background: none;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+.account-product > details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text);
+}
+.account-product > details > summary::-webkit-details-marker { display: none; }
+.account-product > details.commercial-admin > summary::after { content: "+"; font-size: 19px; }
+.account-product > details.commercial-admin[open] > summary::after { content: "−"; }
+.account-disclosure[open] summary svg { transform: rotate(180deg); }
+.account-allowances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 14px 26px;
+  padding: 6px 0 22px;
+}
+.account-allowances div { display: flex; gap: 8px; justify-content: space-between; }
+.account-allowances dt { color: #a7aab6; font-size: 14px; }
+.account-allowances dd { font-weight: 500; font-variant-numeric: tabular-nums; }
+.account-comparison { display: grid; gap: 14px; margin: 6px 0 16px; }
+.account-comparison h3 { font-size: 16px; }
+.account-preferences :is(a,button) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  width: 100%;
+  text-align: left;
+  background: none;
+  color: var(--text);
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+.account-preferences svg:first-child { color: #a5baff; }
+.account-preferences svg:last-child { margin-left: auto; color: var(--text-2); }
+.account-preferences :is(a,button):hover, .account-product summary:hover { color: #a5baff; }
+.account-sessions { margin-top: 20px; }
+.account-sessions h2 { margin-bottom: 4px; }
+.account-sessions article { padding-top: 20px; margin-top: 20px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.account-sessions article > div { display: grid; gap: 4px; }
+.account-sessions article > div span { color: var(--text-2); font-size: 13px; }
+.account-sessions article > small { flex: 1 1 220px; }
+.account-sessions .session-revoke {
+  color: #ff979e;
+  border: 1px solid #e0616b55;
+  background: transparent;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.account-sessions .session-revoke:hover { background: var(--danger-dim); }
+.account-settings :focus-visible { outline: 2px solid #a5baff; outline-offset: 3px; }
+@media (max-width: 920px) {
+  .account-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .account-allowances { grid-template-columns: 1fr; }
+  .account-plan { padding: 12px; gap: 10px; }
+  .account-plan-icon { width: 36px; height: 36px; }
+  .account-plan strong { font-size: 17px; }
+  .account-header h1 { font-size: 24px; }
+}
+
+.account-switch { display: grid; gap: 12px; margin: 16px 0; }
+.account-switch > div { display: flex; gap: 10px; flex-wrap: wrap; }
+.account-switch button {
+  width: fit-content;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface-2);
+  padding: 10px 16px;
+  min-height: 42px;
+  font: inherit;
+  cursor: pointer;
+}
+.account-switch button:last-child { background: #a5baff; color: #111932; font-weight: 600; }
+.account-switch button:disabled { opacity: .55; cursor: wait; }
+.account-switch button:hover:not(:disabled) { filter: brightness(1.12); }
+.account-settings .account-switch [role="alert"] { color: #ff979e; }

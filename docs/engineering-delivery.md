@@ -22,6 +22,33 @@ company scope. Mutations additionally require trusted origin, CSRF, and verified
 private transport. Request identities and follow-up instruction identities are
 idempotent.
 
+## Local Pro preview
+
+Use a loopback development API with PostgreSQL, a server execution signing key,
+verified private transport and `COMMERCIAL_PREVIEW_PRO`,
+`COMMERCIAL_LOCAL_INFERENCE` and `READ_ONLY_EXECUTION_ENABLED` enabled.
+The effective Pro grant must include workspace, agents, engineering and
+`customer-ollama/gemma3:4b`. Use the dedicated customer inference process and
+the reviewed engineering Docker image. The API and updated Mac Agent must run
+under the same local OS account. Keep the account directories under
+`~/.athena-commercial-engineering` private (mode 0700).
+
+Set the development Mac Agent's `ALEXA_API_BASE_URL` and `ALEXA_WEB_BASE_URL`
+to the local API and Web origins. Enable `ALEXA_READ_ONLY_EXECUTION_ENABLED`
+and `ALEXA_ENGINEERING_RUNTIME_ENABLED` on the agent. Use an independent
+agent profile for the test account. Generate a pairing code in Devices,
+pair the updated Mac Agent and check the
+device fingerprint before confirming approval with fresh authentication.
+Only one trusted Mac is supported. The agent must be online. With execution
+enabled, select Local development in Engineering and submit a new project.
+Approve the exact initialization request in Approvals and retry Build in the
+same tab. A global emergency stop requires an authorized owner release with
+recent authentication. A customer cannot release it.
+
+The preview supports new projects only. Customer inference has no owner model
+fallback. A successful initialization is distinct from a validated delivery.
+The regular signed transport, project checks and approval requirements apply.
+
 ## New projects and dependencies
 
 A new project must be placed under an enabled, registered development-root

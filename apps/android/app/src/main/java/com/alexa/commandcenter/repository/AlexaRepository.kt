@@ -186,6 +186,8 @@ class AlexaRepository(
   suspend fun engineeringReject(id: String, reason: String?) = engineeringMutation { api.engineeringReject(it, id, EngineeringRejectRequest(reason)) }
   suspend fun login(email: String, password: String): Result<Owner> = api.login(email, password).map { it.user }
 
+  suspend fun compute() = api.compute()
+  suspend fun saveCompute(input: com.google.gson.JsonObject) = if (!hasSession()) Result.failure(AlexaApiException(AlexaFailure.Unauthorized)) else api.csrf().fold(onSuccess = { api.saveCompute(it.token,input) }, onFailure = Result<com.google.gson.JsonObject>::failure)
   suspend fun commercialStatus() = api.commercialStatus()
   suspend fun onboarding() = api.onboarding()
   suspend fun saveOnboarding(input: OnboardingUpdate) = if (!hasSession()) Result.failure(AlexaApiException(AlexaFailure.Unauthorized)) else api.csrf().fold(onSuccess = { api.saveOnboarding(it.token,input) }, onFailure = Result<OnboardingProfile>::failure)

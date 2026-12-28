@@ -202,8 +202,8 @@ export class PostgresIdentityStore implements IdentityStore {
   async updateDevice(device: StoredDevice) {
     const result = await this.pool.query(
       `UPDATE devices SET trust_status=$2, record=$3, revoked_at=$4,
-       version=version+1 WHERE id=$1`,
-      [device.id, device.trustStatus, device, device.revokedAt],
+       version=version+1 WHERE id=$1 AND owner_id=$5 AND (revoked_at IS NULL OR $2='REVOKED')`,
+      [device.id, device.trustStatus, device, device.revokedAt, device.ownerId],
     );
     if (result.rowCount !== 1) throw new Error("Device does not exist.");
   }

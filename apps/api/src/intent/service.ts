@@ -1,3 +1,4 @@
+import type { AgentRegistryService } from "../agents/service.js";
 import { recognizeSelfImprovementRequest } from "../self-improvement/policy.js";
 import {
   ClarificationSessionRecordSchema,
@@ -67,6 +68,7 @@ export class IntentExecutionService {
   }
 
   async submit(input: {
+    textAgent?: AgentRegistryService;
     ownerId: string;
     body: unknown;
     requestId: string;
@@ -74,6 +76,7 @@ export class IntentExecutionService {
   }) {
     await this.ensureBaseline(input.ownerId, input.requestId);
     const parsed = SubmitCommandRequestSchema.parse(input.body);
+    input.textAgent?.customerInference?.checkText(parsed.request);
     const at = this.now().toISOString();
     const intents = this.analyseRequest(input.ownerId, parsed.request, at);
     const safetyLevel = this.safetyFor(intents, parsed.request);
@@ -230,7 +233,15 @@ export class IntentExecutionService {
       metadata: { commandId: command.id, planId: plan.id },
       requestId: input.requestId,
     });
+    const analysis = input.textAgent && command.status === "planned" && !approvalRequired
+      ? await input.textAgent.runTextAssignment({
+          ...input,
+          computeWorkload: "conversation",
+          body: { agentId: "planning_agent", title: "Command analysis",
+            objective: parsed.request.slice(0,1000) },
+        }) : undefined;
     return SubmitCommandResponseSchema.parse({
+      ...(analysis ? { analysis: analysis.task.resultSummary } : {}),
       command,
       intents,
       plan,

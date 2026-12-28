@@ -80,6 +80,52 @@ describe("registered cloud worker placement", () => {
       "permission revoked",
     );
   });
+  it("allows objective-scoped integration only for completed work by the assigned agent", async () => {
+    const { resolver } = fixture();
+    const placement = new RegisteredEngineeringPlacementResolver(
+      resolver.githubStore, resolver.github, resolver.identities, resolver.now,
+      {
+        findTask: () => undefined,
+        findObjective: () => ({ status: "COMPLETED", repositoryId }),
+        listTasks: () => [{ status: "COMPLETE", readOnly: false, assignedAgentId: ownerId }],
+      } as unknown as EngineeringOrchestrationStore,
+    );
+    const integration = { ...request, taskId: companyId, agentId: ownerId,
+      capability: "repository.worktree_create" } as EngineeringTransportRequest;
+    await expect(placement.resolve({ ownerId, request: integration })).resolves.toMatchObject({ type: "CLOUD" });
+    const install = { ...integration, capability: "repository.install_dependencies",
+      engineeringWorkspaceId: companyId, worktreeLocator: "ew-integration",
+      input: { packageManager: "pnpm" } } as EngineeringTransportRequest;
+    await expect(placement.resolve({ ownerId, request: install })).resolves.toMatchObject({ type: "CLOUD" });
+    await expect(placement.resolve({ ownerId, request: { ...install, worktreeLocator: null } }))
+      .rejects.toThrow("Canonical Engineering task");
+    for (const override of [{ agentId: companyId }, { repositoryId: companyId },
+      { capability: "repository.file_patch" }]) {
+      await expect(placement.resolve({ ownerId, request: { ...integration, ...override } as EngineeringTransportRequest }))
+        .rejects.toThrow("Canonical Engineering task");
+    }
+  });
+  it("limits reopened objectives to inspection of the active repair's integration workspace", async () => {
+    const { resolver } = fixture();
+    const placement = new RegisteredEngineeringPlacementResolver(
+      resolver.githubStore, resolver.github, resolver.identities, resolver.now,
+      {
+        findTask: () => undefined,
+        findObjective: () => ({ status: "RUNNING", repositoryId }),
+        listTasks: () => [
+          { status: "COMPLETE", readOnly: false, assignedAgentId: ownerId },
+          { status: "ACTIVE", repairBaseCommit: "a".repeat(40), repairIntegrationWorkspaceId: companyId },
+        ],
+      } as unknown as EngineeringOrchestrationStore,
+    );
+    const inspection = { ...request, taskId: companyId, agentId: ownerId, engineeringWorkspaceId: companyId,
+      worktreeLocator: "ew-integration", capability: "repository.worktree_inspect", input: {} } as EngineeringTransportRequest;
+    await expect(placement.resolve({ ownerId, request: inspection })).resolves.toMatchObject({ type: "CLOUD" });
+    await expect(placement.resolve({ ownerId, request: { ...inspection, engineeringWorkspaceId: ownerId } }))
+      .rejects.toThrow("Canonical Engineering task");
+    await expect(placement.resolve({ ownerId, request: { ...inspection, capability: "repository.file_read" } as EngineeringTransportRequest }))
+      .rejects.toThrow("Canonical Engineering task");
+  });
   it("routes registered Mac-native tasks to the trusted Mac path", async () => {
     const { resolver, github } = fixture();
     const native = new RegisteredEngineeringPlacementResolver(

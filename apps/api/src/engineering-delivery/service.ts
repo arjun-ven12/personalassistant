@@ -147,6 +147,7 @@ export class EngineeringDeliveryService {
       const existingObjective = await this.manager.view(context.ownerId, context.companyId, existing.objectiveId);
       if (
         existing.sourceRequest !== request.request ||
+        JSON.stringify(existing.sharing) !== JSON.stringify(request.sharing) ||
         Boolean(existing.selfImprovement) !== Boolean(options?.selfImprovement) ||
         (options?.selfImprovement && existing.selfImprovement?.requestDigest !== options.selfImprovement.requestDigest) ||
         request.acceptanceCriteria.some((criterion) => !existingObjective.objective.acceptanceCriteria.includes(criterion)) ||
@@ -225,6 +226,7 @@ export class EngineeringDeliveryService {
       candidateId: null,
       intent: options?.selfImprovement ? "SELF_IMPROVEMENT" : interpretation.intent,
       selfImprovement: options?.selfImprovement ?? null,
+      ...(request.sharing ? {sharing:request.sharing} : {}),
       projectMode: request.repositoryId ? "EXISTING" : "NEW",
       projectName: interpretation.projectName,
       sourceRequest: request.request,

@@ -1,3 +1,5 @@
+import { ExecutionError } from "../execution/errors.js";
+import type { AgentRegistryService } from "../agents/service.js";
 import {
   BackgroundMonitorRecordSchema,
   ChecklistItemRecordSchema,
@@ -257,6 +259,7 @@ export class TaskEngineService {
   }
 
   async triggerTask(input: {
+    textAgent?: AgentRegistryService;
     ownerId: string;
     body: unknown;
     requestId: string;
@@ -266,11 +269,15 @@ export class TaskEngineService {
     const at = this.now().toISOString();
     const task = await this.store.getTask(input.ownerId, parsed.taskId);
     if (!task) throw new Error("Task not found.");
+    if (input.textAgent && (task.metadata.systemTask ||
+        !["ready", "scheduled", "waiting_approval"].includes(task.status)))
+      throw new ExecutionError(403,"TASK_TRIGGER_BLOCKED","Task is not eligible for manual execution.");
     const reflectionTask = task.metadata.systemTask === "reflection_review";
     const command =
       reflectionTask || task.executionPolicy.requiresApproval || task.status === "waiting_approval"
         ? null
         : await this.intent.submit({
+            ...(input.textAgent ? {textAgent: input.textAgent} : {}),
             ownerId: input.ownerId,
             requestId: input.requestId,
             ipAddress: input.ipAddress,
@@ -286,30 +293,34 @@ export class TaskEngineService {
         reason: parsed.reason,
       });
     }
+    const blocked = task.executionPolicy.requiresApproval || (input.textAgent &&
+        (task.status === "waiting_approval" || command?.command.approvalRequired));
     const run = TaskRunSchema.parse({
       id: crypto.randomUUID(),
       ownerId: input.ownerId,
       taskId: task.id,
-      status: task.executionPolicy.requiresApproval ? "waiting_approval" : reflectionTask ? "completed" : "queued",
-      startedAt: reflectionTask ? at : null,
-      completedAt: reflectionTask ? at : null,
+      status: blocked ? "waiting_approval" : reflectionTask || command?.analysis ? "completed" : "queued",
+      startedAt: reflectionTask || command?.analysis ? at : null,
+      completedAt: reflectionTask || command?.analysis ? this.now().toISOString() : null,
       commandId: command?.command.id ?? null,
-      outcome: task.executionPolicy.requiresApproval
+      outcome: blocked
         ? "Approval required before routing."
         : reflectionTask
           ? "Bounded reflection review completed through the Reflection Engine."
-        : `Queued governed command from task trigger: ${parsed.reason}`,
+        : command?.analysis?.slice(0,1000) ?? `Queued governed command from task trigger: ${parsed.reason}`,
       retryCount: 0,
       createdAt: at,
       updatedAt: at,
     });
     await this.store.saveRun(run);
     await this.audit({
-      eventType: "TASK_RUN_QUEUED",
+      eventType: input.textAgent && run.status === "completed" ? "TASK_RUN_COMPLETED" : "TASK_RUN_QUEUED",
       ownerId: input.ownerId,
       ipAddress: input.ipAddress,
       outcome: "SUCCESS",
-      reason: "Task trigger evaluated and run record created.",
+      reason: input.textAgent && run.status === "completed"
+        ? "Specialist text result persisted. No device or tool action performed."
+        : "Task trigger evaluated and run record created.",
       metadata: {
         taskId: task.id,
         runId: run.id,

@@ -177,7 +177,7 @@ const BrainConstellation = ({
   );
 };
 
-const SelectedBrainNodeCard = ({ node }: { node: ConstellationNode | null }) => {
+const SelectedBrainNodeCard = ({ node, activity }: { node: ConstellationNode | null; activity: string }) => {
   const displayed =
     node ??
     ({
@@ -191,6 +191,8 @@ const SelectedBrainNodeCard = ({ node }: { node: ConstellationNode | null }) => 
     } satisfies ConstellationNode);
   return (
     <aside className="selected-agent-card" aria-live="polite">
+      <p className="eyebrow">Live activity</p>
+      <p className="brain-live-activity">{activity}</p>
       <p className="eyebrow">Selected brain node</p>
       <strong>{displayed.label}</strong>
       <dl>
@@ -244,7 +246,7 @@ const WorkflowStreams = () => {
   );
 };
 
-export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
+export const HomeCommandCenter = ({ apiClient, privateWorkspace = true }: { apiClient: ApiClient; privateWorkspace?: boolean }) => {
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
   const voiceRuntime = usePersistentVoiceRuntime();
@@ -259,18 +261,18 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const system = useQuery({
     queryKey: ["system-status"],
-    queryFn: apiClient.getSystemStatus,
+    enabled: privateWorkspace, queryFn: apiClient.getSystemStatus,
     refetchInterval: 10_000,
   });
   const security = useQuery({
     queryKey: ["security-status"],
-    queryFn: apiClient.getSecurityStatus,
+    enabled: privateWorkspace, queryFn: apiClient.getSecurityStatus,
     refetchInterval: 15_000,
   });
-  const devices = useQuery({ queryKey: ["devices"], queryFn: apiClient.getDevices });
+  const devices = useQuery({ queryKey: ["devices"], enabled: privateWorkspace, queryFn: apiClient.getDevices });
   const repositories = useQuery({
     queryKey: ["repositories"],
-    queryFn: apiClient.getRepositories,
+    enabled: privateWorkspace, queryFn: apiClient.getRepositories,
   });
   const workflows = useQuery({
     queryKey: ["workflows"],
@@ -278,12 +280,12 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const validations = useQuery({
     queryKey: ["validations"],
-    queryFn: apiClient.getValidations,
+    enabled: privateWorkspace, queryFn: apiClient.getValidations,
     refetchInterval: 15_000,
   });
   const integrations = useQuery({
     queryKey: ["integrations-dashboard"],
-    queryFn: apiClient.getIntegrationsDashboard,
+    enabled: privateWorkspace, queryFn: apiClient.getIntegrationsDashboard,
   });
   const agents = useQuery({
     queryKey: ["agents-dashboard"],
@@ -296,13 +298,13 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const aiRuntime = useQuery({
     queryKey: ["ai-runtime-health", "home-preview"],
-    queryFn: apiClient.getAIRuntimeHealth,
+    enabled: privateWorkspace, queryFn: apiClient.getAIRuntimeHealth,
     refetchInterval: 15_000,
   });
   const brain = useQuery({
     queryKey: ["brain-runtime-summary"],
     queryFn: apiClient.getBrainRuntimeSummary,
-    refetchInterval: 5_000,
+    refetchInterval: 2_000,
   });
   const workforce = useQuery({
     queryKey: ["agent-workforce-graph", "home-constellation"],
@@ -311,7 +313,7 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const businessOS = useQuery({
     queryKey: ["business-os-summary"],
-    queryFn: apiClient.getBusinessOSSummary,
+    enabled: privateWorkspace, queryFn: apiClient.getBusinessOSSummary,
     refetchInterval: 15_000,
   });
 
@@ -410,9 +412,14 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
       progress: workflowProgressForStatus(workflow.status),
     })) ?? [];
   const constellationNodes = useMemo<ConstellationNode[]>(() => {
+    const running = new Set(brain.data?.delegations.filter(session => session.status === "running").map(session => session.agentId));
     const systems = (brain.data?.nodes ?? []).map((node) => ({ ...node, category: "SYSTEM" as const }));
+    // Workforce groups specialists without a department under a virtual node.
+    const unplaced = workforce.data?.nodes.find(node =>
+      node.kind === "DEPARTMENT" && node.label === "Unassigned" &&
+      node.subtitle === "Company-assigned specialists awaiting an organizational placement.");
     const departments = (workforce.data?.nodes ?? [])
-      .filter((node) => node.kind === "DEPARTMENT")
+      .filter((node) => node.kind === "DEPARTMENT" && node !== unplaced)
       .map((node) => ({
         id: `department:${node.departmentId}`,
         label: node.label,
@@ -423,23 +430,39 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
         category: "DEPARTMENT" as const,
         ...(node.departmentId ? { departmentId: node.departmentId } : {}),
       }));
-    const specialists = expandedDepartmentId === null
+    const visibleGroup = expandedDepartmentId ?? unplaced?.departmentId;
+    const specialists = !visibleGroup
       ? []
       : (workforce.data?.nodes ?? [])
-        .filter((node) => node.kind === "AGENT" && node.departmentId === expandedDepartmentId)
+        .filter((node) => node.kind === "AGENT" && node.departmentId === visibleGroup)
         .slice(0, 8)
         .map((node) => ({
           id: `agent:${node.id}`,
           label: node.label,
-          status: workforceNodeStatus(node.status),
-          value: node.status.toLowerCase(),
-          detail: [node.subtitle, "Bounded department specialist."],
-          active: node.status === "ACTIVE",
+          status: running.has(node.id) ? "ACTIVE" as const : workforceNodeStatus(node.status),
+          value: running.has(node.id) ? "Running" : node.status.toLowerCase(),
+          detail: [node.subtitle, visibleGroup === unplaced?.departmentId ? "Independent specialist." : "Bounded department specialist."],
+          active: running.has(node.id) || node.status === "ACTIVE",
           category: "AGENT" as const,
           ...(node.departmentId ? { departmentId: node.departmentId } : {}),
         }));
     return [...systems, ...departments, ...specialists];
-  }, [brain.data?.nodes, expandedDepartmentId, workforce.data?.nodes]);
+  }, [brain.data?.nodes, brain.data?.delegations, expandedDepartmentId, workforce.data?.nodes]);
+  const liveActivity = [
+    ...constellationNodes.filter(node => node.category === "SYSTEM" && node.status === "ACTIVE").map(node => node.label),
+    ...new Set(brain.data?.delegations.filter(session => session.status === "running").map(session =>
+      brain.data?.organization.find(agent => agent.id === session.agentId)?.label ?? readableStatus(session.agentId))),
+  ].join(" · ");
+  const team = workforce.data?.summary;
+  const brainHeading = [
+    brain.data ? `${brain.data.nodes.length} cognitive systems` :
+      brain.isError ? "Cognitive systems unavailable" : "Loading cognitive systems…",
+    team ? `${team.registered} agent${team.registered === 1 ? "" : "s"}` :
+      workforce.isError ? "Agent counts unavailable" : "Loading agents…",
+    team && (team.departments === 0 ? "No departments set up" :
+      `${team.departments} department${team.departments === 1 ? "" : "s"}`),
+    constellationNodes.length > 0 && "Select a node",
+  ].filter(Boolean).join(" · ");
   const selectedBrainNode = selectedBrainNodeId === null
     ? null
     : (constellationNodes.find((node) => node.id === selectedBrainNodeId) ?? null);
@@ -469,7 +492,7 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
         <div className="command-core-stage" aria-label="Interactive AI ecosystem core">
           <div className="mesh-stage-heading">
             <span>Athena brain</span>
-            <small>{numericStatus(brain.data?.nodes.length)} cognitive systems · {numericStatus(workforce.data?.summary.departments)} departments · select a node</small>
+            <small>{brainHeading}</small>
           </div>
           <div className="scene-canvas command-core-canvas">
             {reduceMotion ? (
@@ -524,7 +547,8 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
           </div>
         </div>
 
-        <SelectedBrainNodeCard node={selectedBrainNode} />
+        <SelectedBrainNodeCard node={selectedBrainNode} activity={brain.isError ? "Activity unavailable" :
+          !brain.data ? "Checking activity…" : liveActivity || "No active systems or agents"} />
 
         <div className="command-metric-grid" aria-label="Primary telemetry">
           {telemetry.slice(0, 6).map((item) => (
@@ -533,6 +557,11 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
         </div>
       </div>
 
+      {brain.isError && <p role="status" className="brain-empty">
+        {brain.data ? "Showing the last available Brain summary." : "Unable to load your Brain summary."}
+        {" "}<button type="button" disabled={brain.isFetching} onClick={() => void brain.refetch()}>Retry</button>
+      </p>}
+      {brain.data && <>
       <section className="cognitive-path-panel" aria-labelledby="cognitive-path-title">
         <div className="brain-section-heading">
           <div>
@@ -596,8 +625,8 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
           <div className="brain-health-list">
             <div><span>Brain-first lookups</span><strong>{numericStatus(brain.data?.observability.brainFirstLookups)}</strong></div>
             <div><span>Memory sufficient</span><strong>{numericStatus(brain.data?.observability.memorySufficient)}</strong></div>
-            <div><span>AI required</span><strong>{numericStatus(brain.data?.observability.aiRequired)}</strong></div>
-            <div><span>Deterministic</span><strong>{numericStatus(brain.data?.observability.deterministicResolutions)}</strong></div>
+            <div><span>AI requests (last 100 routes)</span><strong>{numericStatus(brain.data?.observability.aiRequired)}</strong></div>
+            <div><span>Deterministic (last 100 routes)</span><strong>{numericStatus(brain.data?.observability.deterministicResolutions)}</strong></div>
             <div><span>Memory avg</span><strong>{brain.data?.observability.memoryFirstAverageLatencyMs == null ? "Not measured" : `${Math.round(brain.data.observability.memoryFirstAverageLatencyMs)}ms`}</strong></div>
             <div><span>AI avg</span><strong>{brain.data?.observability.aiAverageLatencyMs == null ? "Not measured" : `${Math.round(brain.data.observability.aiAverageLatencyMs)}ms`}</strong></div>
           </div>
@@ -607,7 +636,7 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
       <section className="brain-workforce-grid" aria-label="Athena organization and delegation">
         <article className="brain-operational-card organization-card">
           <div className="brain-section-heading">
-            <div><span>Organization</span><h2>Development department</h2></div>
+            <div><span>Organization</span><h2>Agent directory</h2></div>
             <small>{numericStatus(brain.data?.organization.length)} Athena AgentDefinitions</small>
           </div>
           <div className="organization-tree">
@@ -657,6 +686,7 @@ export const HomeCommandCenter = ({ apiClient }: { apiClient: ApiClient }) => {
         </div>
       </section>
 
+      </>}
       <aside className="command-side-stack" aria-label="Dashboard status section">
         <div className="command-card-row command-card-row-three">
           <HolographicPanel className="command-info-card" delay={0.15}>

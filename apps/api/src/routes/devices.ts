@@ -11,6 +11,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
+import { companyScope } from "../companies/scope.js";
 import { toDeviceView } from "../identity/service.js";
 import type { ApiRouteContext } from "./context.js";
 
@@ -65,6 +66,8 @@ export const registerDeviceRoutes = (
       return PairingRequestResponseSchema.parse({
         deviceId: result.device.id,
         pairingRequestToken: result.pairingRequestToken,
+        ...(await context.commercialBoundary?.accountKind(result.device.ownerId) === "CUSTOMER"
+          ? {engineeringAccountId: result.device.ownerId} : {}),
         trustStatus: "PENDING",
         ...(context.serverExecutionSigner
           ? {
@@ -126,6 +129,11 @@ export const registerDeviceRoutes = (
     async (request) => {
       const { deviceId } = DeviceParametersSchema.parse(request.params);
       const identity = context.security.getIdentity(request);
+      if (await context.commercialBoundary?.accountKind(identity.user.id) === "CUSTOMER") {
+        await context.securityState.consumeGrant(identity, "approve_engineering_device");
+        const company = await context.companies.resolveOwner(identity.user.id, undefined, request.id, "OPERATE");
+        await companyScope.run(company, () => context.commercialEngineering!.prepareDevice(identity.user.id, deviceId));
+      }
       const device = await context.identity.mutateDevice(
         deviceId,
         identity.user.id,
@@ -159,6 +167,8 @@ export const registerDeviceRoutes = (
     async (request) => {
       const { deviceId } = DeviceParametersSchema.parse(request.params);
       const identity = context.security.getIdentity(request);
+      if (await context.commercialBoundary?.accountKind(identity.user.id) === "CUSTOMER")
+        await context.securityState.consumeGrant(identity, "revoke_trusted_device");
       const device = await context.identity.mutateDevice(
         deviceId,
         identity.user.id,

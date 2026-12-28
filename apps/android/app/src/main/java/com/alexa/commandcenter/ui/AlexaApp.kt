@@ -64,6 +64,8 @@ fun AlexaApp(
   onNotificationPreferences: (NotificationPreferences) -> Unit = {},
   onApprovalDecisionWithReason: (String, Boolean, String?) -> Unit = { _, _, _ -> },
   onCrossDeviceCommandApplied: (String, Boolean, String) -> Unit = { _, _, _ -> },
+  onCompute: (com.google.gson.JsonObject?) -> Unit = {},
+  onExitCompute: () -> Unit = {},
   onOpenOnboarding: () -> Unit = {},
   onCloseOnboarding: () -> Unit = {},
   onSaveOnboarding: (OnboardingUpdate) -> Unit = {},
@@ -71,14 +73,16 @@ fun AlexaApp(
 ) {
   MaterialTheme(colorScheme = AlexaDarkColorScheme) {
     Surface(color = AlexaBackground, modifier = Modifier.fillMaxSize()) {
+      if ((state.screen == AlexaScreenState.Shell || state.screen == AlexaScreenState.Commercial) && (state.compute!=null || state.computeBusy || state.computeError)) ComputePanel(state,onCompute,onExitCompute) else
       when (val screen = state.screen) {
         AlexaScreenState.Checking -> CenterMessage("Checking secure session")
         AlexaScreenState.Login -> LoginScreen(state.error, onLogin)
         is AlexaScreenState.Registration -> RegistrationScreen(screen, state.error, onCreatePairing, onRegister, onRefreshApproval)
         AlexaScreenState.BiometricLocked -> CenterMessage("Unlock Athena with biometrics")
-        AlexaScreenState.Commercial -> if (state.onboarding != null) MobileOnboarding(state.onboarding, state.onboardingBusy, state.onboardingError, onCloseOnboarding, onSaveOnboarding, canPrepareObjective = false) else CommercialAccountScreen(state, onOpenOnboarding, onForgetDevice)
+        AlexaScreenState.Commercial -> if (state.onboarding != null) MobileOnboarding(state.onboarding, state.onboardingBusy, state.onboardingError, onCloseOnboarding, onSaveOnboarding, canPrepareObjective = false) else CommercialAccountScreen(state, onOpenOnboarding, onForgetDevice) { onCompute(null) }
         AlexaScreenState.Shell -> if (state.onboarding != null) MobileOnboarding(state.onboarding, state.onboardingBusy, state.onboardingError, onCloseOnboarding, onSaveOnboarding) else CommandCenterShell(
           state = state,
+          onOpenCompute = { onCompute(null) },
           onOpenOnboarding = onOpenOnboarding,
           onOnboardingObjectiveConsumed = onOnboardingObjectiveConsumed,
           engineeringActions = engineeringActions,

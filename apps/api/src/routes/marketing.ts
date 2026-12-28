@@ -97,7 +97,8 @@ export const registerMarketingRoutes = (app: FastifyInstance, context: ApiRouteC
   app.get("/api/marketing-campaigns/:campaignId", async (request) => {
     const company = context.companyContext.get(request);
     const campaignId = CampaignParamsSchema.parse(request.params).campaignId;
-    await context.marketing.refreshLandingPage(company.ownerId, company.companyId, campaignId);
+    if (await context.commercialBoundary?.accountKind(company.ownerId) !== "CUSTOMER")
+      await context.marketing.refreshLandingPage(company.ownerId, company.companyId, campaignId);
     return CampaignViewSchema.parse(await context.marketing.view(
       company.ownerId, company.companyId, campaignId,
     ));

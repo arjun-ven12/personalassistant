@@ -71,6 +71,7 @@ export const PairingRequestResponseSchema = z
     deviceId: z.string().uuid(),
     pairingRequestToken: z.string().min(32).max(128),
     trustStatus: z.literal("PENDING"),
+    engineeringAccountId: z.string().uuid().optional(),
     serverExecutionPublicKey: z.string().min(32).max(256).optional(),
     serverExecutionKeyFingerprint: z.string().min(16).max(200).optional(),
   })

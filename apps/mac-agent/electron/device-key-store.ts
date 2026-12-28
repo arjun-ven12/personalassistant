@@ -19,6 +19,7 @@ export const LocalDeviceMetadataSchema = z
     fingerprint: z.string().min(1).max(200),
     trustStatus: z.enum(["PENDING", "TRUSTED", "REVOKED", "EXPIRED"]),
     deviceName: z.string().trim().min(1).max(160).optional(),
+    engineeringAccountId: z.string().uuid().optional(),
     serverExecutionPublicKey: z.string().min(32).max(256).optional(),
     serverExecutionKeyFingerprint: z.string().min(16).max(200).optional(),
     workspaceMappingsConfirmedAt: z.iso.datetime().nullable().optional(),

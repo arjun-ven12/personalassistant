@@ -104,10 +104,26 @@ const authenticateAgent = async (request: FastifyRequest, context: ApiRouteConte
       "DUPLICATE_NONCE",
       "The signed request was replayed.",
     );
-  await context.assertLegacyOwner?.(device.ownerId);
-  const touched = { ...device, lastSeen: now.toISOString() };
+  const operation = AgentOperationSchema.parse(envelope.payload);
+  const customer = await context.commercialBoundary?.accountKind(device.ownerId) === "CUSTOMER";
+  if (customer) {
+    if (!context.commercialEngineering || device.deviceType !== "MAC_AGENT" ||
+      (operation.operation === "poll" && operation.nativeProviderHostStatus))
+      throw new ExecutionError(403, "ENGINEERING_SCOPE_DENIED", "Only engineering operations are authorised.");
+    await context.commercialBoundary!.engineeringAccess(device.ownerId);
+    await context.commercialEngineering.checkDevice(device.ownerId, device.id);
+    if (operation.operation !== "poll") {
+      const target = await context.executionStore.find(operation.requestId);
+      if (!target || (operation.operation === "result" && operation.result.executionRequestId !== target.id)) throw new ExecutionError(404, "EXECUTION_REQUEST_NOT_FOUND", "Execution request was not found.");
+      await context.commercialEngineering.checkSigned(device, target);
+    }
+  } else await context.assertLegacyOwner?.(device.ownerId);
+  const latest = await context.identity.store.findDeviceById(device.id);
+  if (!latest || latest.ownerId !== device.ownerId || latest.trustStatus !== "TRUSTED" || latest.revokedAt)
+    throw new ExecutionError(403, "DEVICE_REVOKED", "Device trust is unavailable.");
+  const touched = { ...latest, lastSeen: now.toISOString() };
   await context.identity.store.updateDevice(touched);
-  return { device: touched, operation: AgentOperationSchema.parse(envelope.payload) };
+  return { device: touched, operation, customer };
 };
 
 const nativeProviderRequestFor = (target: { toolName: string; arguments: unknown }) =>
@@ -295,7 +311,7 @@ export const registerExecutionRoutes = (
     "/api/agent/execution",
     { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
     async (request) => {
-      const { device, operation } = await authenticateAgent(request, context);
+      const { device, operation, customer } = await authenticateAgent(request, context);
       const emergencyStopActive = await context.emergencyStopActive();
       if (operation.operation === "poll") {
         if (device.deviceType === "CLOUD_WORKER" && operation.nativeProviderHostStatus)
@@ -315,6 +331,7 @@ export const registerExecutionRoutes = (
             ? null
             : await (async () => {
                 const envelope = await context.executions.poll(device.id);
+                if (customer && envelope) await context.commercialEngineering!.checkSigned(device, envelope.request);
                 if (device.deviceType === "CLOUD_WORKER" && envelope &&
                     (envelope.request.toolName !== "engineering.repository_capability" ||
                      device.metadata.companyId !== (envelope.request.arguments as { companyId?: unknown }).companyId ||

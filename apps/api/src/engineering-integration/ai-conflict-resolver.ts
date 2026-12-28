@@ -52,7 +52,7 @@ export class AIRouterEngineeringConflictResolver implements EngineeringIntegrati
       taskClass: "INTEGRATION_PREP",
       schema: DecisionSchema,
       schemaName: "engineering_additive_doc_conflict_decision_v1",
-    }, { signal: input.signal });
+    }, { signal: input.signal, engineeringScope: {ownerId: input.ownerId, companyId: input.companyId, objectiveId: input.objectiveId} });
     const decision = response.outcome === "SUCCESS" && response.structuredOutput
       ? DecisionSchema.parse(response.structuredOutput)
       : { decision: "ESCALATE" as const, confidence: 0, summary: "Resolver unavailable or inconclusive." };

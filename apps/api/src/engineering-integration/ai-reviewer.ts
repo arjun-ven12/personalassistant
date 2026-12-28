@@ -36,6 +36,17 @@ export class AIRouterEngineeringIntegrationReviewer implements EngineeringIntegr
         item.companyId === input.run.companyId &&
         ["ACTIVE", "DORMANT"].includes(item.status));
     if (!assignment) throw new Error("The independent reviewer has no active company assignment.");
+    // Local structured decoders need the exact criteria and cardinality. Keep
+    // the independent verdict and evidence checks in the integration service.
+    const criteria = input.acceptanceCriteria;
+    const reviewFormat = criteria.length && !input.security
+      ? ReviewOutputSchema.extend({
+          acceptanceEvidence: z.array(EngineeringAcceptanceEvidenceSchema.extend({
+            criterion: z.enum(criteria),
+            evidence: z.array(z.string().min(1).max(500)).min(1).max(20),
+          })).length(criteria.length),
+        })
+      : ReviewOutputSchema;
     const response = await this.router.executeStructured(
       {
         requestId: crypto.randomUUID(),
@@ -96,6 +107,7 @@ export class AIRouterEngineeringIntegrationReviewer implements EngineeringIntegr
           "Review only the bounded evidence supplied. Do not execute tools, infer hidden code, or grant capabilities.",
           "Fail closed when evidence is missing. Acceptance criteria require cited validation or task evidence.",
           "Map each acceptance criterion exactly to concrete evidence; mark unsatisfied when evidence is insufficient.",
+          "For each criterion return one acceptanceEvidence entry with its exact text, a specific citation from the supplied patch or validation steps, and satisfied true or false. For missing evidence identify the gap and mark it false.",
           "Security review must flag protected-path, dependency, secret, authorization, tenant-scope, and unsafe-execution risks.",
           "Use CHANGES_REQUIRED or BLOCK for a concrete defect, material security risk, or unmet stated acceptance criterion. Do not require browser interaction, repository-wide scans, or unrelated security assessments when they are not part of the changed scope or acceptance criteria; report such evidence limits as warnings and never claim those checks passed.",
           "Treat weakened or duplicated regression assertions, altered test cleanup, and unapproved factual claims as concrete findings when they appear in the supplied diff.",
@@ -127,7 +139,8 @@ export class AIRouterEngineeringIntegrationReviewer implements EngineeringIntegr
           ? "engineering_integration_security_review_v1"
           : "engineering_integration_review_v1",
       },
-      { signal: input.signal },
+      { signal: input.signal, engineeringOutput: z.toJSONSchema(reviewFormat),
+        engineeringScope: {ownerId: input.run.ownerId, companyId: input.run.companyId, objectiveId: input.run.objectiveId} },
     );
     if (response.outcome !== "SUCCESS" || !response.structuredOutput)
       return {

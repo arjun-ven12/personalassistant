@@ -43,7 +43,7 @@ const elapsed = (startedAt: string, completedAt?: string | null) => {
       : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 };
 
-export const WorkflowsPage = ({ apiClient }: { apiClient: ApiClient }) => {
+export const WorkflowsPage = ({ apiClient, privateWorkspace = true }: { apiClient: ApiClient; privateWorkspace?: boolean }) => {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<WorkflowTab>("overview");
   const [selectedRun, setSelectedRun] = useState<SelectedRun>(() => {
@@ -72,7 +72,7 @@ export const WorkflowsPage = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const crossApplication = useQuery({
     queryKey: ["cross-application-workflows"],
-    queryFn: apiClient.getCrossApplicationWorkflows,
+    enabled: privateWorkspace, queryFn: apiClient.getCrossApplicationWorkflows,
     refetchInterval: 5_000,
   });
   const detail = useQuery({
@@ -977,6 +977,9 @@ const WorkflowDetail = ({
             </li>
           ))}
         </ol>
+        {detail.events.filter(event => event.eventType === "AGENT_PLANNING_NOTE").map(event =>
+          <article key={event.id}><h3>Planning agent · Goal review</h3>
+            <p style={{whiteSpace:"pre-wrap"}}>{event.message}</p></article>)}
         {detail.checkpoints.length > 0 ? (
           <section className="workflow-checkpoints">
             <h3>Approvals and checkpoints</h3>

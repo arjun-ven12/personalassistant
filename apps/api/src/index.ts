@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join as joinLocal } from "node:path";
+import { mkdir as ensureDirectory } from "node:fs/promises";
 import { parseEc2EngineeringConfiguration } from "./cloud-engineering/ec2-configuration.js";
 import { parseRailwayEngineeringConfiguration } from "./cloud-engineering/bootstrap.js";
 import { AllowlistedGitHubCredentialResolver } from "./cloud-engineering/github.js";
@@ -457,6 +460,12 @@ const networkVerifier =
         ? new DevelopmentLoopbackNetworkVerifier()
         : new UnknownNetworkVerifier();
 
+const customerEngineeringHome = environment.NODE_ENV === "development" &&
+  environment.API_HOST === "127.0.0.1" && environment.COMMERCIAL_LOCAL_INFERENCE &&
+  environment.COMMERCIAL_PREVIEW_PRO && environment.READ_ONLY_EXECUTION_ENABLED && serverExecutionSigner
+  ? joinLocal(homedir(), ".athena-commercial-engineering") : undefined;
+if (customerEngineeringHome) await ensureDirectory(customerEngineeringHome, {recursive:true,mode:0o700});
+
 const secureReaderEnabled = z
   .enum(["true", "false"])
   .default("false")
@@ -474,6 +483,9 @@ const secureReader =
 const app = await buildApi({
   ...(secureReader ? { secureReader } : {}),
   mcpLocalFixtureEnabled: environment.MCP_LOCAL_FIXTURE_ENABLED,
+  ...(customerEngineeringHome ? {customerEngineeringHome} : {}),
+  customerLocalInference: environment.COMMERCIAL_LOCAL_INFERENCE,
+  commercialPreviewPro: environment.COMMERCIAL_PREVIEW_PRO,
   commercialSignupEnabled: environment.COMMERCIAL_SIGNUP_ENABLED,
   ...(environment.COMMERCIAL_ADMIN_OWNER_ID ? { commercialAdminOwnerId: environment.COMMERCIAL_ADMIN_OWNER_ID } : {}),
   ...(environment.NODE_ENV !== "production" && environment.PADDLE_SANDBOX_API_KEY && environment.PADDLE_SANDBOX_WEBHOOK_SECRET && environment.PADDLE_SANDBOX_CHECKOUT_ORIGIN ? { paddleSandbox: { apiKey: environment.PADDLE_SANDBOX_API_KEY, signingSecret: environment.PADDLE_SANDBOX_WEBHOOK_SECRET, checkoutOrigin: environment.PADDLE_SANDBOX_CHECKOUT_ORIGIN } } : {}),

@@ -1,3 +1,4 @@
+import { checkWorkspaceLimit } from "../commercial/workspace-limits.js";
 import {
   WorkflowCheckpointSchema,
   WorkflowEventSchema,
@@ -35,6 +36,7 @@ export class PostgresWorkflowStore implements WorkflowStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await checkWorkspaceLimit(client, workflow.ownerId, "workflows");
       await client.query(
         `INSERT INTO workflows(id,owner_id,status,created_at,updated_at,record,company_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7)`,

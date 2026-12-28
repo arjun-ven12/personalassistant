@@ -28,6 +28,7 @@ export const registerIntentRoutes = (
     {
       preHandler: [
         context.security.requireAuthentication,
+        context.companyContext.requireCompany,
         context.security.requireTrustedOrigin,
         context.security.requireCsrf,
       ],
@@ -36,6 +37,8 @@ export const registerIntentRoutes = (
       const identity = context.security.getIdentity(request);
       return SubmitCommandResponseSchema.parse(
         await context.intentExecution.submit({
+          ...(await context.agents.customerInference?.applies(identity.user.id)
+            ? {textAgent: context.agents} : {}),
           ownerId: identity.user.id,
           body: request.body,
           requestId: request.id,

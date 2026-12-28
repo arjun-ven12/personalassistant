@@ -14,6 +14,7 @@ import {
 } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { customerEngineeringGuard, customerEngineeringRoot } from "./engineering-runtime/customer-scope.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -100,7 +101,16 @@ import {
   type MacAgentConnectionState,
 } from "./product-runtime.js";
 
-app.setName(MAC_AGENT_SECURE_STORAGE_NAME);
+const localPreview = !app.isPackaged && process.env.ALEXA_LOCAL_ENGINEERING_PREVIEW === "1";
+app.setName(localPreview ? "Athena Local Mac Agent" : MAC_AGENT_SECURE_STORAGE_NAME);
+if (localPreview) {
+  // Use a separate identity and instance lock, even if the installed agent is open.
+  const profile = path.join(app.getPath("appData"), "Athena Local Mac Agent");
+  const logs = path.join(profile, "logs");
+  mkdirSync(logs, { recursive: true, mode: 0o700 });
+  app.setPath("userData", profile);
+  app.setPath("logs", logs);
+}
 const packagedStatePaths = packagedMacStatePaths({
   isPackaged: app.isPackaged,
   platform: process.platform,
@@ -117,6 +127,7 @@ const environment = loadMacAgentConfiguration({
   packagedConfigPath: path.join(process.resourcesPath, "mac-agent.config.json"),
   environment: process.env,
   loadDevelopmentEnv: () => {
+    if (localPreview) return;
     try {
       process.loadEnvFile?.(".env");
     } catch (error) {
@@ -124,6 +135,10 @@ const environment = loadMacAgentConfiguration({
     }
   },
 });
+if (localPreview && (environment.ALEXA_AGENT_ENVIRONMENT !== "development" ||
+    ![environment.ALEXA_API_BASE_URL, environment.ALEXA_WEB_BASE_URL].every(
+      value => new URL(value).hostname === "127.0.0.1") || process.env.VITE_DEV_SERVER_URL))
+  throw new Error("Local Engineering requires loopback endpoints and the bundled renderer.");
 
 const resourcePath = (relativePath: string) =>
   resolveAgentResource({
@@ -215,9 +230,11 @@ const startExecutionClientIfReady = () => {
   if (executionClient?.deviceId === persistedMetadata.deviceId) return;
   executionClient?.stop();
   executionClient = null;
+  const account = persistedMetadata.engineeringAccountId;
+  const customerRoot = account ? customerEngineeringRoot(os.homedir(), account) : undefined;
   engineeringRuntime = environment.ALEXA_ENGINEERING_RUNTIME_ENABLED
     ? new NativeEngineeringRuntime(
-        path.join(app.getPath("userData"), "engineering-worktrees"),
+        customerRoot ? path.join(customerRoot, "worktrees") : path.join(app.getPath("userData"), "engineering-worktrees"),
         new DockerEngineeringRunner(),
         new DockerEngineeringDependencyRunner(),
       )
@@ -233,7 +250,7 @@ const startExecutionClientIfReady = () => {
       maxGitOutputBytes: environment.ALEXA_MAX_GIT_OUTPUT_BYTES,
       maxGitEntries: 1_000,
     },
-    nativeProviderHost
+    nativeProviderHost && !account
       ? {
           status: () => nativeProviderHost!.status(isAccessibilityTrusted()),
           execute: (input) => nativeProviderHost!.execute(input),
@@ -274,6 +291,7 @@ const startExecutionClientIfReady = () => {
       path.join(app.getPath("userData"), "execution-result.secure"),
       persistedMetadata.deviceId,
     ),
+    account ? customerEngineeringGuard(os.homedir(), account) : undefined,
   );
   executionClient.start();
 };
@@ -442,6 +460,10 @@ const rebuildTrayMenu = () => {
         label: "Open Athena",
         click: () => void shell.openExternal(environment.ALEXA_WEB_BASE_URL),
       },
+      {
+        label: "Cloud Compute",
+        click: () => void shell.openExternal(new URL("/settings#compute", environment.ALEXA_WEB_BASE_URL).href),
+      },
       { label: "Diagnostics", click: () => void showMainWindow() },
       { label: "Permissions", click: () => void showMainWindow() },
       {
@@ -492,6 +514,7 @@ const createTray = () => {
 
 const startActiveContextIfReady = () => {
   if (
+    localPreview || persistedMetadata?.engineeringAccountId ||
     !persistedIdentity ||
     !persistedMetadata ||
     persistedMetadata.trustStatus !== "TRUSTED" ||
@@ -538,6 +561,7 @@ const syncApplicationDiscovery = async (
   source: "mac_agent_startup" | "mac_agent_manual_refresh",
 ) => {
   if (
+    localPreview || persistedMetadata?.engineeringAccountId ||
     !persistedIdentity ||
     !persistedMetadata ||
     persistedMetadata.trustStatus !== "TRUSTED"
@@ -734,6 +758,8 @@ const registerIpc = () => {
   ipcMain.handle(IPC_CHANNELS.beginPairing, async (_event, payload) => {
     const input = BeginPairingInputSchema.parse(payload);
     try {
+      if (persistedMetadata?.trustStatus === "TRUSTED")
+        throw new Error("This Mac Agent already has a trusted identity. Use the matching dashboard or a separate local agent.");
       // Do not consume a one-use server code or replace an existing identity
       // when the local key cannot be safely persisted.
       assertDevicePairingStorage(safeStorage.isEncryptionAvailable(), keyStorageStatus);
@@ -749,6 +775,7 @@ const registerIpc = () => {
       keyStorageStatus = "AVAILABLE";
       persistedMetadata = {
         deviceId: pendingPairing.deviceId,
+        ...(pendingPairing.engineeringAccountId ? {engineeringAccountId:pendingPairing.engineeringAccountId} : {}),
         deviceName: input.deviceName,
         fingerprint: pendingPairing.identity.fingerprint,
         trustStatus: pendingPairing.trustStatus,
@@ -803,6 +830,7 @@ const registerIpc = () => {
       );
       persistedMetadata = {
         deviceId: result.deviceId!,
+        ...(persistedMetadata?.engineeringAccountId ? {engineeringAccountId:persistedMetadata.engineeringAccountId} : {}),
         ...(persistedMetadata?.deviceName
           ? { deviceName: persistedMetadata.deviceName }
           : {}),
@@ -1440,7 +1468,7 @@ const startAgent = async () => {
     event: "AGENT_STARTED",
     detail: `${app.isPackaged ? "Packaged" : "Development"} ${app.getVersion()}`,
   });
-  globalShortcut.register("Alt+Space", () => {
+  if (!localPreview) globalShortcut.register("Alt+Space", () => {
     void showVoiceOverlay("shortcut");
   });
 

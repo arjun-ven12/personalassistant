@@ -174,17 +174,39 @@ describe("AI provider contract", () => {
 
   it("uses web search without incompatible JSON mode and validates research output locally", async () => {
     let requestBody: Record<string, unknown> | undefined;
-    const provider = new OpenAIProvider("test-key", "gpt-5.6-luna", "https://example.test/v1", async (_input, init) => {
-      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return new Response(JSON.stringify({
-        id: "resp_research",
-        output_text: JSON.stringify({ summary: "Sourced result", evidence: ["https://example.com/source"] }),
-        output: [{ type: "web_search_call", status: "completed", action: { sources: [{ url: "https://example.com/source" }] } }],
-      }), { status: 200 });
-    });
+    const provider = new OpenAIProvider(
+      "test-key",
+      "gpt-5.6-luna",
+      "https://example.test/v1",
+      async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: "resp_research",
+            output_text: JSON.stringify({
+              summary: "Sourced result",
+              evidence: ["https://example.com/source"],
+            }),
+            output: [
+              {
+                type: "web_search_call",
+                status: "completed",
+                action: { sources: [{ url: "https://example.com/source" }] },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    );
     const result = await provider.generateStructured({
       purpose: "REASONING",
-      input: [{ role: "user", content: [{ type: "text", text: "Research current companies." }] }],
+      input: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "Research current companies." }],
+        },
+      ],
       outputMode: "STRUCTURED",
       timeoutMs: 1_000,
       schemaName: "research_result",
@@ -194,7 +216,10 @@ describe("AI provider contract", () => {
     expect(requestBody?.tools).toEqual([{ type: "web_search" }]);
     expect(requestBody).not.toHaveProperty("text");
     expect(result.structuredOutput.summary).toBe("Sourced result");
-    expect(result.metadata).toMatchObject({ webSearchCallCount: 1, sourceUrls: ["https://example.com/source"] });
+    expect(result.metadata).toMatchObject({
+      webSearchCallCount: 1,
+      sourceUrls: ["https://example.com/source"],
+    });
   });
 
   it("serializes bounded JSON task input instead of sending an empty OpenAI message", async () => {
@@ -348,7 +373,13 @@ describe("AI provider contract", () => {
         return new Response(
           JSON.stringify({
             id: "resp_research",
-            output: [{ type: "web_search_call", status: "completed", action: { sources: [{ url: "https://example.test/source" }] } }],
+            output: [
+              {
+                type: "web_search_call",
+                status: "completed",
+                action: { sources: [{ url: "https://example.test/source" }] },
+              },
+            ],
             output_text:
               '{"summary":"Sourced","confidence":0.9,"evidence":["https://example.test/source"]}',
           }),
@@ -372,23 +403,61 @@ describe("AI provider contract", () => {
     expect(requestBody).toMatchObject({ tools: [{ type: "web_search" }] });
     expect(String(requestBody?.instructions)).toContain("JSON object");
     expect(JSON.stringify(requestBody?.input)).toContain("JSON object");
-    expect(response.metadata).toMatchObject({ webSearchCallCount: 1, sourceUrls: ["https://example.test/source"] });
+    expect(response.metadata).toMatchObject({
+      webSearchCallCount: 1,
+      sourceUrls: ["https://example.test/source"],
+    });
   });
 
   it("preserves late retrieved citations within the bounded research evidence without admitting invented URLs", async () => {
-    const retrieved = Array.from({ length: 80 }, (_, i) => `https://example.test/source-${i}`);
-    const observations = [{ source: retrieved[79]! }, { source: "https://invented.test/not-retrieved" }];
-    const provider = new OpenAIProvider("test-key", "gpt-5.6-luna", "https://example.test/v1", async () => new Response(JSON.stringify({
-      id: "research-late-citations", status: "completed", output: [
-        { type: "web_search_call", status: "completed", action: { sources: retrieved.map(url => ({ url })) } },
-        { type: "message", content: [{ type: "output_text", text: JSON.stringify({ observations }) }] },
-      ],
-    }), { status: 200 }));
-    const result = await provider.generateStructured({ purpose: "REASONING", input: [{ role: "user", content: [{ type: "text", text: "research" }] }],
-      outputMode: "STRUCTURED", timeoutMs: 1000, schemaName: "research_result", schema: z.object({ observations: z.array(z.object({ source: z.string() })) }), metadata: { externalResearch: true } });
+    const retrieved = Array.from(
+      { length: 80 },
+      (_, i) => `https://example.test/source-${i}`,
+    );
+    const observations = [
+      { source: retrieved[79]! },
+      { source: "https://invented.test/not-retrieved" },
+    ];
+    const provider = new OpenAIProvider(
+      "test-key",
+      "gpt-5.6-luna",
+      "https://example.test/v1",
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: "research-late-citations",
+            status: "completed",
+            output: [
+              {
+                type: "web_search_call",
+                status: "completed",
+                action: { sources: retrieved.map((url) => ({ url })) },
+              },
+              {
+                type: "message",
+                content: [
+                  { type: "output_text", text: JSON.stringify({ observations }) },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    const result = await provider.generateStructured({
+      purpose: "REASONING",
+      input: [{ role: "user", content: [{ type: "text", text: "research" }] }],
+      outputMode: "STRUCTURED",
+      timeoutMs: 1000,
+      schemaName: "research_result",
+      schema: z.object({ observations: z.array(z.object({ source: z.string() })) }),
+      metadata: { externalResearch: true },
+    });
     expect(result.metadata?.sourceUrls).toHaveLength(60);
     expect(result.metadata?.sourceUrls).toContain(retrieved[79]);
-    expect(result.metadata?.sourceUrls).not.toContain("https://invented.test/not-retrieved");
+    expect(result.metadata?.sourceUrls).not.toContain(
+      "https://invented.test/not-retrieved",
+    );
   });
 
   it("normalizes provider failures", async () => {
@@ -436,5 +505,40 @@ describe("AI provider contract", () => {
       ),
     );
     expect(maximum).toBe(1);
+  });
+
+  it("cancels queued local inference without consuming or leaking the next slot", async () => {
+    let calls = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fake = localRuntime();
+    fake.generate = async () => {
+      if (++calls === 1) await gate;
+      return { model: "gemma3:4b", text: "local" };
+    };
+    const provider = new OllamaProvider(fake, "gemma3:4b", true, 1);
+    const request = {
+      purpose: "CONVERSATION" as const,
+      input: [
+        { role: "user" as const, content: [{ type: "text" as const, text: "hello" }] },
+      ],
+      timeoutMs: 1_000,
+    };
+    const first = provider.generate(request);
+    const controller = new AbortController();
+    const cancelled = provider.generate(request, { signal: controller.signal });
+    const third = provider.generate(request);
+    controller.abort();
+    await expect(cancelled).rejects.toBeInstanceOf(AIProviderError);
+    expect(calls).toBe(1);
+    release();
+    await expect(first).resolves.toMatchObject({ outputText: "local" });
+    await expect(third).resolves.toMatchObject({ outputText: "local" });
+    await expect(provider.generate(request)).resolves.toMatchObject({
+      outputText: "local",
+    });
+    expect(calls).toBe(3);
   });
 });

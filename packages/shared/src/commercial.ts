@@ -110,6 +110,8 @@ export const OnboardingPreferencesSchema = z
     objectives: uniqueStrings,
     customObjective: z.string().trim().max(300),
     experience: OnboardingExperienceSchema.nullable().default(null),
+    hasApiAccess: z.boolean().optional(),
+    hasChatGPTPlus: z.boolean().optional(),
     firstObjective: z.string().trim().max(500),
     completed: z.boolean(),
   })
@@ -125,10 +127,16 @@ export const OnboardingPreferencesSchema = z
     "Complete each onboarding stage first",
   );
 export type OnboardingPreferences = z.infer<typeof OnboardingPreferencesSchema>;
+export const PreviewPlanChangeSchema = z.object({
+  current: z.enum(["FREE", "PRO"]),
+  target: z.enum(["FREE", "PRO"]),
+}).strict().refine(value => value.current !== value.target);
+
 export const OnboardingUpdateSchema = z
   .object({
     version: z.number().int().nonnegative(),
     preferences: OnboardingPreferencesSchema,
+    selectedPlan: z.enum(["FREE", "PRO"]).optional(),
   })
   .strict();
 export const OnboardingRecommendationSchema = z
@@ -202,6 +210,8 @@ export const CommercialStatusSchema = z
     role: AccountRoleSchema,
     account: ProductAccountSchema.nullable(),
     effectiveEntitlements: ProductEntitlementsSchema.nullable().default(null),
+    previewPro: z.boolean().optional(),
+    engineeringEnabled: z.boolean().optional(),
     adminAvailable: z.boolean(),
     checkoutAvailable: z.boolean(),
     sandboxProviderConfigured: z.boolean().default(false),

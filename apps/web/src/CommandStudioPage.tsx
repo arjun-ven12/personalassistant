@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bot,
-  LibraryBig,
+  AudioLines,
+  ChartNoAxesColumn,
+  FileCode2,
+  Layers3,
+  Lightbulb,
+  ListTree,
+  ShieldCheck,
+  type LucideIcon,
   Mic2,
   Play,
   Save,
@@ -12,6 +18,30 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import type { ApiClient } from "./api.js";
+import "./command-studio.css";
+
+function StudioHeading({icon: Icon, title, count}: {
+  icon: LucideIcon;
+  title: string;
+  count?: number;
+}) {
+  return (
+    <h2>
+      <Icon size={18} aria-hidden="true" />
+      {title}
+      {count !== undefined && <span>{count}</span>}
+    </h2>
+  );
+}
+
+function StudioEmpty({title, children}: {title:string; children:string}) {
+  return (
+    <div className="studio-empty">
+      <strong>{title}</strong>
+      <p>{children}</p>
+    </div>
+  );
+}
 
 type VoiceShortcutSafetyLevel =
   "informational" | "read_only" | "low_risk" | "moderate_risk";
@@ -225,18 +255,23 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
     return <section className="placeholder-page">Loading Command Studio…</section>;
   }
 
+  if (!studio.data) return (
+    <section className="demonstration-studio">
+      <h1>Demonstration Studio</h1>
+      <p role="alert">Could not load recordings and skills.</p>
+      <button type="button" onClick={() => void studio.refetch()}>Try again</button>
+    </section>
+  );
+
+  const events = activeRecording ? activeEvents : studio.data.events.slice(0, 8);
+  const { analytics, optimizationSuggestions } = studio.data;
+  const hasActivity = analytics.length + workflowValidation.length + skillUsage.length > 0;
   return (
-    <section className="placeholder-page wide-page governance-page">
-      <div className="page-heading-row">
+    <section className="demonstration-studio">
+      <header className="studio-heading">
         <div>
-          <p className="eyebrow">Phase 16 · Programming by Demonstration</p>
           <h1>Demonstration Studio</h1>
-          <p>
-            Record semantic actions, generate reusable demonstrated skills, and save
-            them only after review. This is programming by demonstration, not macro
-            recording: raw camera, audio, passwords, mouse paths, pixels, coordinates,
-            and keyboard streams stay out of the recording.
-          </p>
+          <p>Show Athena a task, review the steps, then save it as a reusable command or skill.</p>
         </div>
         <button
           className="command-recorder-launch"
@@ -245,33 +280,18 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
         >
           <WandSparkles size={16} /> Create command
         </button>
+      </header>
+      <div className="studio-summary">
+        <div><span>Recording</span><strong><i className={activeRecording ? "recording" : ""}/>{activeRecording ? "Active" : "Stopped"}</strong></div>
+        <div><span>Raw input</span><strong><ShieldCheck size={16}/>{studio.data.rawInputCaptured ? "Captured" : "Blocked"}</strong></div>
+        <div><span>Generated commands</span><strong>{studio.data.generatedCommands.length}</strong></div>
+        <div><span>Generated skills</span><strong>{studio.data.generatedSkills.length}</strong></div>
       </div>
-
-      <div className="status-grid">
-        <div className="status-card">
-          <span>Recording mode</span>
-          <strong>{activeRecording ? "Active" : "Stopped"}</strong>
-          <small>Semantic events only</small>
-        </div>
-        <div className="status-card">
-          <span>Raw input</span>
-          <strong>{studio.data?.rawInputCaptured ? "Captured" : "Blocked"}</strong>
-          <small>Coordinates and keystreams are not replayed</small>
-        </div>
-        <div className="status-card">
-          <span>Generated commands</span>
-          <strong>{studio.data?.generatedCommands.length ?? 0}</strong>
-          <small>Review is required before activation</small>
-        </div>
-        <div className="status-card">
-          <span>Generated skills</span>
-          <strong>{studio.data?.generatedSkills.length ?? 0}</strong>
-          <small>
-            Macro recording: {studio.data?.macroRecordingAvailable ? "on" : "off"}
-          </small>
-        </div>
-      </div>
-
+      <details className="studio-privacy">
+        <summary>What does Athena record?</summary>
+        <p>Athena records the actions you take in the dashboard. It excludes camera footage, audio, passwords, pointer paths, pixels, coordinates and keystrokes. Commands and skills require review before activation.</p>
+      </details>
+      {studio.isError && <p role="alert">Couldn’t refresh the studio. Showing the last available results.</p>}
       {recorderOpen || activeRecording ? (
         <aside
           className="intent-recorder-panel"
@@ -377,15 +397,10 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
         </aside>
       ) : null}
 
-      <div className="governance-grid">
-        <section className="panel-list">
-          <h2>
-            <WandSparkles size={18} /> Recording Timeline
-          </h2>
-          {(activeEvents.length
-            ? activeEvents
-            : (studio.data?.events.slice(0, 8) ?? [])
-          ).map((event) => (
+      <div className="studio-grid">
+        <section className="studio-panel studio-events">
+          <StudioHeading icon={AudioLines} title="Recording timeline" count={activeRecording ? activeEvents.length : studio.data.events.length}/>
+          {events.map(event => (
             <article className="panel" key={event.id}>
               <div>
                 <strong>
@@ -400,18 +415,13 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
               <span className="status-chip">{event.status}</span>
             </article>
           ))}
-          {!studio.data?.events.length ? (
-            <p>
-              No semantic events recorded yet. Start recording, perform a governed
-              action, or add a safe semantic event for testing.
-            </p>
-          ) : null}
+          {!events.length && <StudioEmpty title={activeRecording ? "Listening for actions" : "No recorded actions"}>
+            {activeRecording ? "Use a dashboard control or add a safe event in the recorder." : "Choose Create command, then Start. Your actions will appear here in order."}
+          </StudioEmpty>}
         </section>
 
-        <section className="panel-list">
-          <h2>
-            <LibraryBig size={18} /> Semantic Workflow Timeline
-          </h2>
+        <section className="studio-panel studio-workflow">
+          <StudioHeading icon={ListTree} title="Semantic workflow" count={latestTimeline?.steps.length ?? 0}/>
           {latestTimeline ? (
             <>
               <article className="panel">
@@ -440,14 +450,12 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
               ))}
             </>
           ) : (
-            <p>Stop a recording to generate a semantic workflow timeline.</p>
+            <StudioEmpty title="Waiting for a recording">Stop recording to see the steps, their targets and the order they run in.</StudioEmpty>
           )}
         </section>
 
-        <section className="panel-list">
-          <h2>
-            <LibraryBig size={18} /> Generated Command Review
-          </h2>
+        <section className="studio-panel studio-review">
+          <StudioHeading icon={FileCode2} title="Generated command review"/>
           {latestGenerated ? (
             <article className="panel">
               <div>
@@ -472,7 +480,7 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
               </button>
             </article>
           ) : (
-            <p>Stop a recording to synthesize the first reviewed command.</p>
+            <StudioEmpty title="No command to review">Stop recording to check the proposed command and its permissions before saving.</StudioEmpty>
           )}
           {latestGenerated?.status === "review_required" ? (
             <div className="voice-command-save-card">
@@ -514,13 +522,9 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
             </article>
           ))}
         </section>
-      </div>
 
-      <div className="governance-grid">
-        <section className="panel-list">
-          <h2>
-            <Bot size={18} /> Skill Registry
-          </h2>
+        <section className="studio-panel studio-skills">
+          <StudioHeading icon={Layers3} title="Skill registry" count={studio.data.generatedSkills.length}/>
           {latestSkill ? (
             <article className="panel">
               <div>
@@ -565,7 +569,7 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
               </div>
             </article>
           ) : (
-            <p>No demonstrated skills yet.</p>
+            <StudioEmpty title="No skills yet">After a demonstration, validate and simulate the skill here before saving it.</StudioEmpty>
           )}
           {skillParameters.slice(0, 6).map((parameter) => (
             <article className="panel" key={parameter.id}>
@@ -580,17 +584,20 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
             </article>
           ))}
         </section>
-        <section className="panel-list">
-          <h2>
-            <Bot size={18} /> Command Library Analytics
-          </h2>
-          {(studio.data?.analytics ?? []).slice(0, 6).map((metric) => (
+        <section className="studio-panel studio-analytics">
+          <StudioHeading icon={ChartNoAxesColumn} title="Command library analytics"/>
+          {!hasActivity && <StudioEmpty title="No activity yet">Run a saved command to see success rates, duration and failures.</StudioEmpty>}
+          {analytics.slice(0, 6).map((metric) => (
             <article className="panel" key={metric.id}>
               <div>
-                <strong>{Math.round(metric.successRate * 100)}% success rate</strong>
+                <strong>
+                  {studio.data.generatedCommands.find(command => command.id === metric.generatedCommandId)?.name
+                    ?? studio.data.recordings.find(recording => recording.id === metric.recordingId)?.name
+                    ?? "Command performance"}
+                </strong>
+                <meter min={0} max={1} value={metric.successRate} aria-label="Command success rate" />
                 <p>
-                  Average duration {Math.round(metric.averageDurationMs)}ms · failures{" "}
-                  {metric.failureCount}
+                  {Math.round(metric.successRate * 100)}% success · {Math.round(metric.averageDurationMs)} ms average · {metric.failureCount} failures
                 </p>
               </div>
             </article>
@@ -619,9 +626,10 @@ export const CommandStudioPage = ({ apiClient }: { apiClient: ApiClient }) => {
             </article>
           ))}
         </section>
-        <section className="panel-list">
-          <h2>Optimization Suggestions</h2>
-          {(studio.data?.optimizationSuggestions ?? [])
+        <section className="studio-panel studio-suggestions">
+          <StudioHeading icon={Lightbulb} title="Optimization suggestions" count={optimizationSuggestions.length}/>
+          {!optimizationSuggestions.length && <StudioEmpty title="No suggestions yet">When Athena finds a way to improve a command, you can review it here.</StudioEmpty>}
+          {optimizationSuggestions
             .slice(0, 6)
             .map((suggestion) => (
               <article className="panel" key={suggestion.id}>

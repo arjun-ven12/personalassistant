@@ -46,6 +46,7 @@ export interface PendingPairing {
   deviceId: string;
   pairingRequestToken: string;
   trustStatus: "PENDING" | "TRUSTED" | "REVOKED" | "EXPIRED";
+  engineeringAccountId?: string;
   serverExecutionPublicKey?: string;
   serverExecutionKeyFingerprint?: string;
 }
@@ -182,6 +183,7 @@ export const beginFixedPairing = async (
   const result = PairingRequestResponseSchema.parse(await response.json());
   return {
     identity,
+    ...(result.engineeringAccountId ? {engineeringAccountId:result.engineeringAccountId} : {}),
     deviceId: result.deviceId,
     pairingRequestToken: result.pairingRequestToken,
     trustStatus: result.trustStatus,

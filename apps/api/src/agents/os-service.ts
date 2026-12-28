@@ -87,6 +87,23 @@ const agentOsStatusFor = (agent: AgentRecord): AgentManifestRecord["status"] => 
 };
 
 export class AgentOsService {
+  // Track only in-flight provider calls. Summary readers intersect these IDs
+  // with the authenticated workspace's running sessions.
+  private readonly pendingInference = new Set<string>();
+
+  async trackInference<T>(sessionId: string, invoke: () => Promise<T>): Promise<T> {
+    this.pendingInference.add(sessionId);
+    try {
+      return await invoke();
+    } finally {
+      this.pendingInference.delete(sessionId);
+    }
+  }
+
+  isInferring(sessionId: string) {
+    return this.pendingInference.has(sessionId);
+  }
+
   constructor(
     readonly store: AgentOsStore,
     readonly agentStore: AgentStore,

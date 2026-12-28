@@ -1,0 +1,73 @@
+.app-connect {
+  display:grid;
+  gap:22px;
+  max-width:1120px;
+  margin:0 auto;
+  padding:20px 0;
+  color:#f1f3f9;
+  font-size:14px;
+  --border: #ffffff19;
+  --muted:#aeb6c9;
+}
+.app-connect header,.app-connect footer {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.app-connect header>div,.app-connect header h2 {margin-right:auto}
+.app-connect h2,.app-connect h3,.app-connect p {margin:0}
+.app-connect h2 {font-size:23px;letter-spacing:-.04em}
+.app-connect p,.app-connect small,.app-connect dd {color:var(--muted);line-height:1.6}
+.app-connect input,.app-connect textarea,.app-connect button {
+  min-width:0;min-height:42px;
+  color:inherit;background:#15181f;
+  border:1px solid var(--border);
+  border-radius:11px;padding:10px 14px;
+  font:inherit;letter-spacing:normal;text-transform:none;box-shadow:none;
+}
+.app-connect button {display:flex;align-items:center;gap:8px;cursor:pointer}
+.app-connect button:disabled {opacity:.55;cursor:default}
+.app-connect button:hover:enabled {border-color:#647baa;background:#1c2230}
+.app-connect button:focus-visible,.app-connect input:focus-visible,.app-connect textarea:focus-visible {outline:2px solid #94b2ff;outline-offset:3px}
+.app-connect aside {padding:13px 16px;background:#362919;color:#ffdfa5;border-radius:12px;line-height:1.5}
+.connector-grid,.connector-list {display:grid;gap:14px}
+.connector-grid {grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr))}
+.app-connect .connector {
+  display:grid;gap:12px;align-items:center;
+  text-align:left;padding:21px;border-radius:17px;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  transition:background .18s,border-color .18s;
+}
+.connector-icon {display:grid;place-items:center;width:43px;height:43px;background:#232b3d;color:#b3caff;border-radius:14px}
+.connector-name strong {font-size:17px;letter-spacing:-.02em}
+.connector-name small {display:block}
+.connector-status,.connector-link {display:flex;align-items:center;gap:6px;font-size:13px}
+.connector-status {color:var(--muted)}
+.connector-status.connected {color:#87e6bc}
+.connector-description {color:var(--muted);line-height:1.5}
+.connector-grid .connector-description,.connector-grid .connector-link {grid-column:1/-1}
+.connector-link {color:#b0c6ff;font-weight:600}
+.connector-grid .connector-link {padding-top:14px;border-top:1px solid var(--border);justify-content:space-between}
+.connector-list .connector {grid-template-columns:auto minmax(120px,1fr) 120px minmax(160px,2fr) auto}
+.app-connect dialog {width:min(490px,calc(100vw - 32px));max-height:88dvh;border:1px solid #363b48;background:#14171f;color:inherit;border-radius:22px;padding:clamp(18px,4vw,30px);overflow-wrap:anywhere}
+.app-connect dialog::backdrop {background:#05070bc9;backdrop-filter:blur(5px)}
+.connector-panel,.connector-panel form,.connector-panel label {display:grid;gap:14px}
+.connector-panel label {gap:6px;text-transform:none;letter-spacing:normal;font-size:14px}
+.connector-panel input,.connector-panel textarea {background:#0c0e13;width:100%;box-sizing:border-box}
+.connector-panel textarea {min-height:110px;resize:vertical}
+.connector-panel footer {justify-content:flex-end}
+.connector-panel button.primary {background:#dbe5ff;color:#101831;font-weight:600}
+.connector-panel button.primary:enabled:hover {background:white}
+.connector-panel dl,.connector-panel dd {margin:0}
+.connector-panel dl>div {border-top:1px solid var(--border);padding:10px 0}
+.connector-panel dt {text-transform:capitalize}
+.connector-panel dd {white-space:pre-wrap}
+.connector-panel [role=status]:empty {display:none}
+@media(max-width:780px){
+  .connector-list .connector {grid-template-columns:auto minmax(0,1fr) auto;padding:16px}
+  .connector-list .connector-description,.connector-list .connector-link {grid-column:1/-1}
+  .app-connect header>div {width:100%}
+  .app-connect header>input {flex:1}
+  .connector-panel input,.connector-panel textarea {font-size:16px}
+}

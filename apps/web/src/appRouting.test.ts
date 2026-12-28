@@ -11,9 +11,11 @@ describe("consolidated route migration", () => {
     expect(legacyRoute("/tasks", "")).toBe("/automation?tab=tasks");
     expect(legacyRoute("/commands", "")).toBe("/automation?tab=commands");
     expect(legacyRoute("/workflows", "")).toBeNull();
-    expect(legacyRoute("/application-intelligence", "")).toBe(
-      "/applications?tab=adapters",
-    );
+    expect(legacyRoute("/settings", "")).toBeNull();
+    expect(legacyRoute("/security", "?tab=sessions")).toBeNull();
+    expect(legacyRoute("/application-intelligence", "")).toBe("/applications");
+    expect(legacyRoute("/applications", "?tab=adapters")).toBe("/applications");
+    expect(legacyRoute("/applications", "?tab=integrations")).toBeNull();
     expect(legacyRoute("/infrastructure", "")).toBe("/ai?tab=advanced");
     expect(legacyRoute("/policies", "")).toBe("/security?tab=policies");
     expect(legacyRoute("/audit", "")).toBe("/security?tab=audit");

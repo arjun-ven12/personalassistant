@@ -1,3 +1,5 @@
+import type { CommercialAccessBoundary } from "../commercial/access-boundary.js";
+import type { CommercialEngineering } from "../commercial/engineering.js";
 import type { McpLocalService } from "../mcp/service.js";
 import type { AthenaCoderControlService } from "../ai/athena-coder/control.js";
 import type { AthenaCoderEngineeringBenchmarkHarness } from "../engineering-dataset/benchmark.js";
@@ -165,6 +167,8 @@ export interface ApiRouteContext {
   assertLegacyOwner?: (ownerId: string) => Promise<void>;
   security: SecurityMiddleware;
   companies: CompanyService;
+  commercialEngineering?: CommercialEngineering;
+  commercialBoundary?: CommercialAccessBoundary;
   companyContext: CompanyContextResolver;
   companyData: CompanyDataService;
   companyDataStore: CompanyDataStore;

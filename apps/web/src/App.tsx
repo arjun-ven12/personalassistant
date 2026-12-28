@@ -1,3 +1,9 @@
+import { ComputeShortcut } from "./CloudCompute.js";
+import { ApplicationConnections } from "./ApplicationConnections.js";
+import { ModelConnections } from "./ModelConnections.js";
+import { workspaceLock, type WorkspaceTier } from "@alexa-control/shared";
+import { PageTour, WorkspaceTour } from "./WorkspaceTour.js";
+import { pageTourSteps } from "./pageTourSteps.js";
 import { CommercialSettings } from "./CommercialSettings.js";
 import { Onboarding } from "./Onboarding.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,7 +38,6 @@ import { PhoneNavigation, PhoneRuntimeControls } from "./PhoneNavigation.js";
 import { AuditPage } from "./AuditPage.js";
 import { ApplicationsPage } from "./ApplicationsPage.js";
 import { CapabilityStudioPage } from "./CapabilityStudioPage.js";
-import { ApplicationIntelligencePage } from "./ApplicationIntelligencePage.js";
 import { ApprovalsPage } from "./ApprovalsPage.js";
 import { AuthPage } from "./AuthPage.js";
 import { DevicesPage } from "./DevicesPage.js";
@@ -103,7 +108,6 @@ const navigation: Array<{
   { path: "/workflows", label: "Workflows", icon: Workflow, section: "Operations" },
   { path: "/objectives", label: "Objectives", icon: Target, section: "Operations" },
   { path: "/marketing", label: "Marketing", icon: Megaphone, section: "Operations" },
-  { path: "/skills", label: "Skills", icon: Sparkles, section: "Operations" },
   {
     path: "/applications",
     label: "Applications",
@@ -117,6 +121,7 @@ const navigation: Array<{
   { path: "/companies", label: "Companies", icon: Building2, section: "System" },
   { path: "/portfolio", label: "Portfolio", icon: Gauge, section: "System" },
   { path: "/services", label: "Services", icon: Activity, section: "System" },
+  { path: "/settings", label: "Settings", icon: Shield, section: "System" },
   { path: "/security", label: "Security", icon: Shield, section: "System" },
   { path: "/approvals", label: "Approvals", icon: CheckCircle2, section: "System" },
   {
@@ -176,6 +181,8 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     retry: false,
   });
   const authenticated = Boolean(auth.data?.authenticated && auth.data.user);
+  const [registrationPending, setRegistrationPending] = useState(false);
+  const [tourDismissed, setTourDismissed] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const commercialStatus = useQuery({ queryKey: ["commercial-status"], queryFn: apiClient.getCommercialStatus, enabled: authenticated, retry: false });
   const privateWorkspace = authenticated && commercialStatus.data?.mode === "PRIVATE_WORKSPACE";
@@ -183,7 +190,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
   const companies = useQuery({
     queryKey: ["companies"],
     queryFn: apiClient.getCompanies,
-    enabled: privateWorkspace,
+    enabled: privateWorkspace || commercialStatus.data?.effectiveEntitlements?.features.includes("workspace") === true,
     retry: false,
   });
   const selectCompany = useMutation({
@@ -237,21 +244,56 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     return <main className="loading-screen">Checking secure session…</main>;
   }
   if (auth.error instanceof ApiClientError && auth.error.status === 401) {
-    return <AuthPage apiClient={apiClient} onRegistered={() => setOnboardingOpen(true)} />;
+    return <AuthPage apiClient={apiClient} onRegistered={() => { setRegistrationPending(true); setOnboardingOpen(true); }} />;
   }
   if (!auth.data?.authenticated || !auth.data.user) {
-    return <AuthPage apiClient={apiClient} onRegistered={() => setOnboardingOpen(true)} />;
+    return <AuthPage apiClient={apiClient} onRegistered={() => { setRegistrationPending(true); setOnboardingOpen(true); }} />;
   }
 
   const logout = async () => {
     setOnboardingOpen(false);
+    setRegistrationPending(false);
+    setTourDismissed(false);
     await apiClient.logout();
     queryClient.clear();
     await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
   };
   if (commercialStatus.isPending) return <main className="loading-screen">Checking account access…</main>;
   if (!commercialStatus.data) return <main className="loading-screen"><p>Account access could not be verified.</p><button type="button" onClick={() => void commercialStatus.refetch()}>Retry</button><button type="button" onClick={() => void logout()}>Log out</button></main>;
-  if (commercialStatus.data.mode === "COMMERCIAL_ACCOUNT") return <main className="commercial-workspace"><header><span className="product-name">Athena OS</span><button type="button" className="text-button" onClick={() => void logout()}>Log out</button></header><section><h1>Account workspace</h1><p>Your plan and preferences are available. Commercial execution is pending capability review.</p>{onboarding.data && <button type="button" className="text-button" onClick={() => setOnboardingOpen(true)}>{onboarding.data.preferences.completed ? "Edit preferences" : "Set up Athena"}</button>}<CommercialSettings apiClient={apiClient}/></section>{onboardingOpen && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} canPrepareObjective={false} onClose={() => setOnboardingOpen(false)} onEnter={() => setOnboardingOpen(false)}/>}</main>;
+  const customer = commercialStatus.data.mode === "COMMERCIAL_ACCOUNT";
+  const account = commercialStatus.data.account;
+  if (customer && (!account || account.state !== "ACTIVE" ||
+      (account.validUntil !== null && Date.parse(account.validUntil) <= Date.now()))) {
+    return <main className="commercial-workspace"><CommercialSettings apiClient={apiClient}/>
+      <button type="button" onClick={() => void logout()}>Log out</button></main>;
+  }
+  if (!privateWorkspace && !customer) return <main className="loading-screen">Access could not be verified.</main>;
+  const tier: WorkspaceTier = customer && account ? account.plan : "OWNER";
+  const visiblePages = navigation.filter(page => !workspaceLock(tier, page.path));
+  const locked = workspaceLock(tier, pathname, activeTab);
+  const tourKey = "athena:tour:1:" + auth.data.user.id;
+  const skipKey = tourKey + ":skip-all";
+  const tourRoute = pathname === "/automation" && activeTab === "demonstrations"
+    ? "/automation?tab=demonstrations" : pathname;
+  const pageTourKey = tourKey + ":page:" + tourRoute;
+  const showWorkspaceTour = customer && pathname === "/" && !tourDismissed &&
+    localStorage.getItem(tourKey) !== "done";
+  const replayTour = () => {
+    localStorage.removeItem(skipKey);
+    localStorage.removeItem(tourKey);
+    for (const route of Object.keys(pageTourSteps)) localStorage.removeItem(tourKey + ":page:" + route);
+    setTourDismissed(false);
+    if (pathname !== "/") navigate("/");
+  };
+  const skipTours = () => {
+    localStorage.setItem(skipKey, "done");
+    setTourDismissed(true);
+  };
+  const finishTour = () => {
+    localStorage.setItem(tourKey, "done");
+    setTourDismissed(true);
+  };
+
   const selectTab = (route: string, tab: string) => navigate(`${route}?tab=${tab}`);
   const spatialModeEnabled =
     commandSpace.data?.preferences[0]?.spatialModeEnabled ?? false;
@@ -295,7 +337,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
       content: <SemanticPage apiClient={apiClient} />,
     },
   ];
-  const automationTabs: WorkspaceTab[] = [
+  const allAutomationTabs: WorkspaceTab[] = [
     {
       id: "tasks",
       label: "Tasks & schedules",
@@ -319,6 +361,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
       content: <CommandsPage apiClient={apiClient} />,
     },
   ];
+  const automationTabs = allAutomationTabs.filter(tab => !workspaceLock(tier, "/automation", tab.id));
   const workspaceTabs: WorkspaceTab[] = [
     {
       id: "workspaces",
@@ -336,7 +379,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     {
       id: "models",
       label: "Models",
-      content: <LocalAIPage apiClient={apiClient} view="models" />,
+      content: <><ModelConnections apiClient={apiClient}/>{privateWorkspace && <LocalAIPage apiClient={apiClient} view="models" />}</>,
     },
     {
       id: "routing",
@@ -392,7 +435,9 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     {
       id: "overview",
       label: "Control Center",
-      content: <EngineeringControlCenterPage apiClient={apiClient} />,
+      content: <EngineeringControlCenterPage apiClient={apiClient} privateWorkspace={privateWorkspace}
+        engineeringEnabled={commercialStatus.data.engineeringEnabled === true}
+        canRead={privateWorkspace || commercialStatus.data.effectiveEntitlements?.features.includes("engineering") === true} />,
     },
     {
       id: "repositories",
@@ -420,23 +465,17 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     {
       id: "applications",
       label: "Applications",
-      content: <ApplicationsPage apiClient={apiClient} />,
+      content: privateWorkspace ? <ApplicationsPage apiClient={apiClient} /> : <ApplicationConnections apiClient={apiClient} tab="applications" key="applications"/>,
     },
     {
       id: "capabilities",
       label: "Capabilities",
-      content: <CapabilityStudioPage apiClient={apiClient} />,
+      content: privateWorkspace ? <CapabilityStudioPage apiClient={apiClient} /> : <ApplicationConnections apiClient={apiClient} tab="capabilities" key="capabilities"/>,
     },
     {
       id: "integrations",
       label: "Integrations",
-      content: <IntegrationsPage apiClient={apiClient} />,
-    },
-    {
-      id: "adapters",
-      label: "Adapters",
-      advanced: true,
-      content: <ApplicationIntelligencePage apiClient={apiClient} />,
+      content: privateWorkspace ? <IntegrationsPage apiClient={apiClient} /> : <ApplicationConnections apiClient={apiClient} tab="integrations" key="integrations"/>,
     },
   ];
 
@@ -444,7 +483,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     <SpatialFrameworkProvider onInteraction={recordSpatialInteraction}>
       <PersistentSpatialRuntimeProvider apiClient={apiClient} onNavigate={navigate}>
         <PersistentVoiceRuntimeProvider apiClient={apiClient} onNavigate={navigate} companyId={companies.data?.currentCompany.id}>
-          {onboardingOpen && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} onClose={() => setOnboardingOpen(false)} onEnter={() => { setOnboardingOpen(false); navigate("/objectives?onboarding=1"); }} />}
+          {(onboardingOpen || (customer && !registrationPending && onboarding.data && !onboarding.data.preferences.completed)) && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} onClose={() => { setRegistrationPending(true); setOnboardingOpen(false); }} canPrepareObjective={privateWorkspace} onEnter={() => { setOnboardingOpen(false); if(customer) { setRegistrationPending(false); return navigate("/"); } navigate("/objectives?onboarding=1"); }} />}
           {spatialModeEnabled ? (
             <SpatialCommandSpace
               apiClient={apiClient}
@@ -455,7 +494,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
           ) : null}
           {!spatialModeEnabled ? (
             <>
-              <CrossDeviceRuntime apiClient={apiClient} navigate={navigate} />
+              {privateWorkspace && <CrossDeviceRuntime apiClient={apiClient} navigate={navigate} />}
               <div
                 className={`app-shell ${pathname === "/" ? "home-shell" : "operational-shell"}`}
               >
@@ -482,10 +521,12 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     />
                     <kbd>⌘K</kbd>
                   </div>
-                  <PhoneRuntimeControls key={pathname} />
+                  {privateWorkspace && <PhoneRuntimeControls key={pathname} />}
                   <div className="owner-menu">
+                    {customer && <button type="button" className="workspace-plan" aria-label={`Athena ${tier} plan settings`}
+                      onClick={() => navigate("/settings")}>{tier}</button>}
                     {onboarding.data && <button type="button" className="text-button" onClick={() => setOnboardingOpen(true)}>{onboarding.data.preferences.completed ? "Personalise" : "Set up Athena"}</button>}
-                    <label className="company-switcher">
+                    {privateWorkspace && <label className="company-switcher">
                       <span>Company</span>
                       <select
                         aria-label="Active company"
@@ -510,7 +551,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                             </option>
                           ))}
                       </select>
-                    </label>
+                    </label>}
                     <span className="system-pill">
                       <span className="live-dot" />
                       Online
@@ -523,6 +564,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       <Gauge size={14} />
                       {clock}
                     </span>
+                    {privateWorkspace ? (
                     <button
                       className="text-button spatial-mode-button"
                       disabled={setSpatialMode.isPending}
@@ -533,6 +575,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     >
                       <Sparkles size={14} /> Spatial Mode
                     </button>
+                    ) : tier === "FREE" ? <span title="Spatial mode requires Athena Pro and an authorised device.">Spatial · Pro</span> : null}
                     <button
                       className="text-button"
                       onClick={() => void logout()}
@@ -549,7 +592,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     {navigationSections.map((section) => (
                       <div className="nav-section" key={section}>
                         <span>{section}</span>
-                        {navigation
+                        {visiblePages
                           .filter((item) => item.section === section)
                           .map(({ path, label, icon: Icon }) => (
                             <Spatial
@@ -590,19 +633,30 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                 </aside>
 
                 <main className="content">
-                  <PhoneNavigation pages={navigation} pathname={pathname} navigate={navigate}
+                  <PhoneNavigation pages={visiblePages} pathname={pathname} navigate={navigate}
                     tabs={{ "/voice": voiceTabs, "/memory": memoryTabs, "/automation": automationTabs,
                       "/applications": applicationTabs, "/workspace": workspaceTabs, "/ai": aiTabs,
                       "/security": securityTabs, "/engineering": engineeringTabs }}
                     pending={pendingApprovals.isError ? undefined : pendingApprovals.data?.length}
-                    logout={logout} spatialBusy={setSpatialMode.isPending}
+                    logout={logout} showSpatial={privateWorkspace} spatialBusy={setSpatialMode.isPending}
                     spatial={() => setSpatialMode.mutate({ enabled: true, source: "dashboard" })} />
+                  {customer && onboarding.data?.preferences.completed && !onboardingOpen && !locked &&
+                    localStorage.getItem(skipKey) !== "done" &&
+                    (showWorkspaceTour ? <WorkspaceTour tier={tier} finish={finishTour} skip={skipTours}
+                      pathname={pathname} navigate={navigate} canPair={commercialStatus.data.engineeringEnabled === true}/>
+                    : pageTourSteps[tourRoute] && <PageTour key={pageTourKey} path={tourRoute} storageKey={pageTourKey} skip={skipTours}
+                      canPair={commercialStatus.data.engineeringEnabled === true}
+                      canDraft={commercialStatus.data.effectiveEntitlements?.features.includes("marketing") === true}/>)}
+                  {locked ? <p>Available with Athena {locked}.</p> : <>
                   {pathname === "/" ? <>
                     {onboarding.data?.preferences.completed && <section className="workspace-recommendations" aria-label="Recommended workspace shortcuts"><span>Recommended for you</span>{onboarding.data.recommendations.map(item => <button key={item.route} type="button" className="text-button" onClick={() => navigate(item.route)}>{item.label}</button>)}</section>}
-                    <Dashboard apiClient={apiClient} />
+                    <Dashboard privateWorkspace={privateWorkspace} apiClient={apiClient} />
                   </> : null}
+                  {(["/conversation","/automation","/engineering","/agents","/objectives"].includes(pathname)) && <ComputeShortcut key={pathname} apiClient={apiClient} scope={({"/conversation":"conversation","/automation":"schedule","/engineering":"engineering","/agents":"workforce","/objectives":"workspace"} as Record<string,string>)[pathname]!}/>}
                   {pathname === "/devices" ? (
-                    <DevicesPage apiClient={apiClient} />
+                    <DevicesPage apiClient={apiClient} privateWorkspace={privateWorkspace}
+                      engineeringEnabled={commercialStatus.data.engineeringEnabled === true}
+                      canRequestPairing={tier === "PRO" && commercialStatus.data.effectiveEntitlements?.features.includes("workspace") === true} />
                   ) : null}
                   {pathname === "/companies" ? (
                     <CompaniesPage
@@ -624,7 +678,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     <CrossCompanyServicesPage apiClient={apiClient} />
                   ) : null}
                   {pathname === "/spatial" ? (
-                    <SpatialPage apiClient={apiClient} onNavigate={navigate} />
+                    <SpatialPage privateWorkspace={privateWorkspace} apiClient={apiClient} onNavigate={navigate} />
                   ) : null}
                   {pathname === "/voice" ? (
                     <TabbedWorkspacePage
@@ -661,20 +715,21 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       title="Automation"
                     />
                   ) : null}
-                  {pathname === "/agents" ? <AgentsPage apiClient={apiClient} /> : null}
+                  {pathname === "/agents" ? <AgentsPage apiClient={apiClient} tier={tier} key={tier} /> : null}
                   {pathname === "/workflows" ? (
                     <OperationalPage
                       description="Coordinate and monitor multi-step autonomous work."
                       title="Workflows"
                     >
-                      <WorkflowsPage apiClient={apiClient} key={companies.data?.currentCompany.id} />
+                      <WorkflowsPage privateWorkspace={privateWorkspace} apiClient={apiClient} key={companies.data?.currentCompany.id} />
                     </OperationalPage>
                   ) : null}
                   {pathname === "/objectives" ? (
-                    <ObjectivesPage key={new URLSearchParams(search).has("onboarding") ? "onboarding-objectives" : "objectives"} apiClient={apiClient} />
+                    <ObjectivesPage privateWorkspace={privateWorkspace} key={new URLSearchParams(search).has("onboarding") ? "onboarding-objectives" : "objectives"} apiClient={apiClient} />
                   ) : null}
                   {pathname === "/marketing" ? (
-                    <MarketingCampaignsPage apiClient={apiClient} />
+                    <MarketingCampaignsPage apiClient={apiClient} privateWorkspace={privateWorkspace}
+                      canDraft={privateWorkspace || commercialStatus.data.effectiveEntitlements?.features.includes("marketing") === true} />
                   ) : null}
                   {pathname === "/skills" ? (
                     <OperationalPage
@@ -686,8 +741,8 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                   ) : null}
                   {pathname === "/applications" ? (
                     <TabbedWorkspacePage
-                      activeTab={activeTab || "workspaces"}
-                      description="See the applications Athena can understand, integrate with, and control."
+                      activeTab={activeTab || "applications"}
+                      description="Connect your apps and review the actions you’ve allowed."
                       onTabChange={(tab) => selectTab("/applications", tab)}
                       tabs={applicationTabs}
                       title="Applications"
@@ -704,13 +759,16 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                   ) : null}
                   {pathname === "/ai" ? (
                     <TabbedWorkspacePage
-                      activeTab={activeTab || "models"}
-                      description="See the models powering Athena, how requests are routed, and governed spend."
+                      activeTab={privateWorkspace ? activeTab || "models" : "models"}
+                      description="Choose a model for text assignments and manage your provider connections."
                       onTabChange={(tab) => selectTab("/ai", tab)}
-                      tabs={aiTabs}
+                      tabs={privateWorkspace ? aiTabs : aiTabs.slice(0,1)}
                       title="AI"
                     />
                   ) : null}
+                  {pathname === "/settings" && <SettingsPage apiClient={apiClient} email={auth.data.user.email}
+                    onReplay={customer && onboarding.data?.preferences.completed ? replayTour : undefined}
+                    onPersonalise={() => setOnboardingOpen(true)} />}
                   {pathname === "/security" ? (
                     <TabbedWorkspacePage
                       activeTab={activeTab || "overview"}
@@ -737,6 +795,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       title="Engineering"
                     />
                   ) : null}
+                  </>}
                 </main>
 
                 <footer className="telemetry-bar" aria-label="System telemetry">

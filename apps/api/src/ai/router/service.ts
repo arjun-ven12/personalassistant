@@ -1,3 +1,4 @@
+import type { CustomerAgentInference } from "../../commercial/agent-inference.js";
 import {
   AIRouterRequestSchema,
   AIDataRoutingPolicySchema,
@@ -57,6 +58,8 @@ export interface AgentInternalEconomyAccounting {
 export type AIRouterExecutionOptions = {
   signal?: AbortSignal;
   athenaCoder?: AthenaCoderEligibility;
+  engineeringOutput?: Record<string, unknown>;
+  engineeringScope?: {ownerId: string; companyId: string; objectiveId: string};
 };
 
 const roleForPurpose = (
@@ -76,6 +79,8 @@ const isRetryable = (error: unknown) =>
 
 export class AIRouterService {
   private companyDataPolicy?: (ownerId: string, companyId: string, sensitivity: z.infer<typeof AIDataRoutingPolicySchema>["sensitivity"]) => Promise<unknown>;
+  customerEngineering?: (scope: NonNullable<AIRouterExecutionOptions["engineeringScope"]>) =>
+    ReturnType<CustomerAgentInference["engineeringProvider"]>;
   private privateWorkspaceGuard?: (ownerId: string) => Promise<void>;
   private emergencyStopCheck: () => Promise<boolean> = () => Promise.resolve(false);
   private agentEconomy?: AgentInternalEconomyAccounting;
@@ -180,7 +185,7 @@ export class AIRouterService {
     void _schema;
     void _schemaName;
     void _jsonSchema;
-    await this.recordAITrace(
+    if (response.providerId !== "customer-ollama" && response.providerId !== "customer-chatgpt") await this.recordAITrace(
       AIRouterRequestSchema.parse(routerFields),
       response,
       startedAt,
@@ -288,7 +293,19 @@ export class AIRouterService {
             allowCloud: false,
           })
         : companyScopedRequest;
-    if (request.economicContext) await this.privateWorkspaceGuard?.(request.economicContext.ownerId);
+    const scope = options.engineeringScope;
+    const customer = scope && this.customerEngineering ? await this.customerEngineering(scope) : undefined;
+    if (customer && scope) {
+      if (!schema || !schemaName || !["engineering_agent_proposal_v1","engineering_independent_review_v1",
+        "engineering_integration_security_review_v1","engineering_integration_review_v1",
+        "engineering_additive_doc_conflict_decision_v1"].includes(schemaName) || request.objectiveId !== scope.objectiveId ||
+        (economic && (economic.ownerId !== scope.ownerId || economic.companyId !== scope.companyId)) ||
+        !["CODING", "EVALUATION"].includes(request.purpose) || await this.emergencyStopCheck?.())
+        throw new Error("Customer engineering inference is not authorised.");
+    } else {
+      const ownerId = request.economicContext?.ownerId ?? scope?.ownerId;
+      if (ownerId) await this.privateWorkspaceGuard?.(ownerId);
+    }
     const canonicalRequestId = request.requestId ?? crypto.randomUUID();
     const routeId = crypto.randomUUID();
     let active;
@@ -368,7 +385,23 @@ export class AIRouterService {
         latencyMs: Math.round(performance.now() - started),
       });
     }
-    const candidates = await this.candidates(request, role, complexity, structured, options);
+    if (customer?.sharing) {
+      const policy = request.dataPolicy ?? (this.companyDataPolicy && scope
+        ? AIDataRoutingPolicySchema.parse(await this.companyDataPolicy(scope.ownerId,scope.companyId,"INTERNAL"))
+        : undefined);
+      if (!policy || policy.routing === "LOCAL_ONLY" || policy.sensitivity === "RESTRICTED" ||
+          (policy.routing === "APPROVED_CLOUD" && !policy.approvedCloudProviderIds.includes("openai")) ||
+          !request.allowCloud || request.privacy === "LOCAL_ONLY" || request.privacy === "NO_EXTERNAL" ||
+          request.locality === "LOCAL_ONLY")
+        throw new Error("Project sharing is restricted by workspace policy.");
+    }
+    const candidates = customer?.sharing ? [{
+      providerId:"customer-chatgpt", modelId:customer.sharing.model, locality:"REMOTE" as const,
+      providerTrust:"UNTRUSTED" as const, contextWindow:32000, maxOutputTokens:1024, athenaCoder:undefined,
+    }] : customer ? [{
+      ...customer.provider.modelDescriptor(), providerId: "customer-ollama", locality: "LOCAL" as const,
+      providerTrust: "TRUSTED_LOCAL" as const, athenaCoder: undefined,
+    }] : await this.candidates(request, role, complexity, structured, options);
     if (!candidates.length)
       return this.failure(
         request,
@@ -396,7 +429,7 @@ export class AIRouterService {
       let agentEconomyReservationId: string | undefined;
       let contextId: string | undefined;
       let inferenceRequest: AIInferenceRequest = canonicalBase;
-      if (this.contextService && request.economicContext) {
+      if (!customer && this.contextService && request.economicContext) {
         this.activeRequests.update(canonicalRequestId, { state: "CONTEXT" });
         const contextPackage = await this.contextService.compose(
           {
@@ -503,7 +536,7 @@ export class AIRouterService {
         maxOutputTokens: request.maxOutputTokens ?? 512,
       };
       if (
-        candidate.locality === "REMOTE" &&
+        !customer && candidate.locality === "REMOTE" &&
         (!this.economics || !request.economicContext)
       ) {
         attempts.push({
@@ -539,7 +572,7 @@ export class AIRouterService {
         continue;
       }
       if (
-        candidate.locality === "REMOTE" &&
+        !customer && candidate.locality === "REMOTE" &&
         this.economics &&
         request.economicContext
       ) {
@@ -659,7 +692,7 @@ export class AIRouterService {
           continue;
         }
       }
-      if (this.agentEconomy && request.economicContext?.agentId) {
+      if (!customer && this.agentEconomy && request.economicContext?.agentId) {
         try {
           agentEconomyReservationId = await this.agentEconomy.reserveProviderCost({
             ownerId: request.economicContext.ownerId,
@@ -723,7 +756,14 @@ export class AIRouterService {
             ? { ownerId: request.economicContext.ownerId, reservationId }
             : undefined;
         const invoke = () =>
-          schema
+          customer ? customer.invoke({
+            ...base, model: {type:"MODEL", providerId:customer.sharing ? "customer-chatgpt" : "ollama", modelId: candidate.modelId},
+            // Independent review includes the combined diff and validation
+            // evidence. Give the local reviewer its bounded inference window.
+            timeoutMs: schemaName === "engineering_integration_review_v1" ? 120_000 : base.timeoutMs,
+            maxOutputTokens: Math.min(base.maxOutputTokens ?? 1024, 1024),
+            schema, schemaName, jsonSchema: options.engineeringOutput ?? jsonSchema,
+          } as AIStructuredInferenceRequest<unknown>, signal) : schema
             ? this.runtime.generateStructured(
                 {
                   ...base,
@@ -742,7 +782,7 @@ export class AIRouterService {
           result = await invoke();
         } catch (error) {
           if (
-            schema &&
+            !customer && schema &&
             error instanceof AIProviderError &&
             error.code === "OUTPUT_VALIDATION_FAILED" &&
             candidate.providerId !== "athena_coder"
@@ -755,7 +795,7 @@ export class AIRouterService {
             throw error;
           }
         }
-        if (this.economics && request.economicContext) {
+        if (!customer && this.economics && request.economicContext) {
           const usage = {
             inputTokens: result.usage?.inputTokens,
             cachedInputTokens: result.usage?.cachedInputTokens,
@@ -918,7 +958,7 @@ export class AIRouterService {
               providerRequestId: canonicalRequestId,
             })
             .catch(() => undefined);
-        if (this.economics && request.economicContext) {
+        if (!customer && this.economics && request.economicContext) {
           try {
             const cancelled = error instanceof Error && error.name === "AbortError";
             const partialUsage =

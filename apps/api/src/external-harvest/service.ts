@@ -630,9 +630,10 @@ export class ExternalHarvestService {
     const activeDelegation = delegations.find(
       (session) => session.status === "running",
     );
-    const aiActivity = this.aiRouter?.activity() ?? [];
+    const aiActivity = this.aiRouter?.activity(ownerId) ?? [];
     const latestAi = aiActivity[0];
-    const aiMetrics = this.aiRouter?.metrics();
+    // Router counters are process-wide. Use the same scoped window as latency.
+    const deterministic = aiActivity.filter(item => item.outcome === "NO_AI").length;
     const capabilities = new Set(
       dashboard.manifests.flatMap((manifest) => manifest.capabilityRefs),
     );
@@ -688,7 +689,7 @@ export class ExternalHarvestService {
           : null,
       };
     });
-    const aiActive = latestAi?.outcome === "SUCCESS" && latestAi.latencyMs >= 0;
+    const aiActive = delegations.some(session => session.status === "running" && this.agentOs.isInferring(session.id));
     return BrainRuntimeSummarySchema.parse({
       generatedAt: this.now().toISOString(),
       nodes: [
@@ -749,9 +750,9 @@ export class ExternalHarvestService {
         {
           id: "ai",
           label: "AI",
-          status: aiActive ? "ACTIVE" : "HEALTHY",
-          value: latestAi?.modelId ?? "AIRouter ready",
-          detail: latestAi
+          status: aiActive ? "ACTIVE" : "IDLE",
+          value: aiActive ? "Generating" : latestAi?.modelId ?? "No recent route",
+          detail: aiActive ? ["Specialist inference in progress"] : latestAi
             ? [
                 latestAi.providerId ?? "Provider unavailable",
                 `${Math.round(latestAi.latencyMs)}ms`,
@@ -805,7 +806,7 @@ export class ExternalHarvestService {
         intent: activeDelegation?.inputSummary ?? "No active delegated task",
         context: activeDelegation ? "Bounded specialist context" : "No active context",
         memory: `${activeDelegation?.reasoningStatistics.memoryRetrievalCount ?? 0} relevant memories`,
-        ai: latestAi
+        ai: aiActive ? "Specialist inference in progress" : latestAi
           ? `${latestAi.providerId ?? "unknown"} · ${latestAi.modelId ?? "unknown"}`
           : "No recent route",
         knowledgeConfidence: memoryConfidence,
@@ -834,8 +835,8 @@ export class ExternalHarvestService {
       observability: {
         brainFirstLookups: observability.brainFirstLookups,
         memorySufficient: observability.memorySufficient,
-        aiRequired: Math.max(0, (aiMetrics?.total ?? 0) - (aiMetrics?.noAI ?? 0)),
-        deterministicResolutions: aiMetrics?.noAI ?? 0,
+        aiRequired: aiActivity.length - deterministic,
+        deterministicResolutions: deterministic,
         memoryFirstAverageLatencyMs:
           observability.memoryLatencySamples > 0
             ? observability.memoryLatencyTotalMs / observability.memoryLatencySamples

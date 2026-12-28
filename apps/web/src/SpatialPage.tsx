@@ -128,8 +128,10 @@ const draftFromMapping = (
 
 export const SpatialPage = ({
   apiClient,
+  privateWorkspace = true,
 }: {
   apiClient: ApiClient;
+  privateWorkspace?: boolean;
   onNavigate?: (path: string) => void;
 }) => {
   const queryClient = useQueryClient();
@@ -141,11 +143,13 @@ export const SpatialPage = ({
   });
   const nativeSpatial = useQuery({
     queryKey: ["native-spatial-runtime"],
+    enabled: privateWorkspace,
     queryFn: apiClient.getNativeSpatialRuntime,
     refetchInterval: 20_000,
   });
   const spatialUi = useQuery({
     queryKey: ["spatial-ui-framework"],
+    enabled: privateWorkspace,
     queryFn: apiClient.getSpatialUiDashboard,
     refetchInterval: 20_000,
   });

@@ -48,8 +48,17 @@ export const EngineeringFeatureStatusSchema = z.enum([
   "FAILED",
 ]);
 
+export const EngineeringSharingSchema = z.object({
+  source: z.literal("chatgpt"),
+  model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/),
+  connectionId: z.string().uuid(),
+  consent: z.literal("engineering-project-v1"),
+}).strict();
+export type EngineeringSharing = z.infer<typeof EngineeringSharingSchema>;
+
 export const CreateSoftwareObjectiveRequestSchema = z
   .object({
+    sharing: EngineeringSharingSchema.optional(),
     request: z.string().trim().min(5).max(8_000),
     repositoryId: z.string().uuid().nullable().default(null),
     developmentRootWorkspaceId: RegistryIdSchema.nullable().default(null),
@@ -125,6 +134,7 @@ export const EngineeringDeliverySchema = z
       targetAreas: z.array(EngineeringRelativePathSchema).max(30),
       requestDigest: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null),
     }).strict().nullable().default(null),
+    sharing: EngineeringSharingSchema.optional(),
     projectMode: z.enum(["NEW", "EXISTING"]),
     projectName: z.string().min(1).max(100),
     sourceRequest: z.string().min(5).max(8_000),

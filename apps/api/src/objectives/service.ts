@@ -89,6 +89,25 @@ export class ObjectiveEngineService {
     if (objective.executionSource) throw new ExecutionError(409, "CAMPAIGN_CONTROL_REQUIRED", "Use Business / Campaigns to control this objective and its existing department work.");
   }
 
+  // Customer reads must never trigger scheduler refresh or load business records.
+  async assignmentDashboard(ownerId: string) {
+    const objectives = await this.store.listObjectiveExecutions(ownerId);
+    const goalIds = new Set(objectives.map(item => item.executiveGoalId));
+    const goals = (await this.store.listGoals(ownerId)).filter(goal => goalIds.has(goal.id));
+    return ObjectiveDashboardSchema.parse({
+      objectives, goals, projects: [], metrics: [], plans: [], events: [],
+      capabilityRequests: [], observations: [],
+      summary: {
+        total: objectives.length,
+        active: objectives.filter(item => item.status === "ACTIVE").length,
+        atRisk: objectives.filter(item => item.status === "AT_RISK").length,
+        blocked: objectives.filter(item => item.status === "BLOCKED").length,
+        completed: objectives.filter(item => item.status === "COMPLETED").length,
+      },
+      invariants: { objectiveGrantsAuthority: false, creditsGrantAuthority: false, executionUsesWorkforceScheduler: true, planningUsesExecutiveBrain: true },
+    });
+  }
+
   async dashboard(ownerId: string) {
     await this.refresh(ownerId);
     const [objectives, goals, projects, metrics, plans, events, capabilityRequests, observations] = await Promise.all([

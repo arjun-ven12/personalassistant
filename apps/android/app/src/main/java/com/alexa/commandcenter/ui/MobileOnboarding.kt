@@ -54,13 +54,14 @@ fun MobileOnboarding(profile: OnboardingProfile, busy: Boolean, error: String?, 
 }
 
 @Composable
-fun CommercialAccountScreen(state: AlexaUiState, onPersonalise: () -> Unit, onSignOut: () -> Unit) {
+fun CommercialAccountScreen(state: AlexaUiState, onPersonalise: () -> Unit, onSignOut: () -> Unit, onCompute: () -> Unit = {}) {
   Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
     Text("ATHENA OS", style = MaterialTheme.typography.titleLarge)
     Text("Account workspace", style = MaterialTheme.typography.headlineLarge)
     state.commercialStatus?.account?.let { Text("${it.plan} · ${it.state}", style = MaterialTheme.typography.titleMedium) }
     state.commercialStatus?.availableUnits?.let { Text("$it product units available") }
     Text("Your account preferences are available. Commercial execution is pending capability review.")
+    OutlinedButton(onClick=onCompute,modifier=Modifier.fillMaxWidth()) { Text("Cloud Compute") }
     Button(onClick = onPersonalise, enabled = !state.onboardingBusy, modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) { Text("Personalise Athena") }
     state.onboardingError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     OutlinedButton(onClick = onSignOut,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) { Text("Sign out") }

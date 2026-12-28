@@ -93,6 +93,7 @@ fun CommandCenterShell(
   onNotificationPreferences: (NotificationPreferences) -> Unit,
   onApprovalDecisionWithReason: (String, Boolean, String?) -> Unit,
   onCrossDeviceCommandApplied: (String, Boolean, String) -> Unit,
+  onOpenCompute: () -> Unit = {},
   onOpenOnboarding: () -> Unit = {},
   onOnboardingObjectiveConsumed: () -> Unit = {},
 ) {
@@ -232,6 +233,7 @@ fun CommandCenterShell(
                 DropdownMenuItem(text = { Text(company.name) }, onClick = { expanded = false; onCompanySelected(company.id) })
               }
               HorizontalDivider()
+              DropdownMenuItem(text = { Text("Cloud Compute") }, onClick = { expanded = false; onOpenCompute() })
               DropdownMenuItem(text = { Text("Personalise Athena") }, onClick = { expanded = false; onOpenOnboarding() })
               DropdownMenuItem(text = { Text("Manage companies") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { expanded = false; manageCompanies = true })
             }

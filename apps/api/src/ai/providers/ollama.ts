@@ -149,20 +149,28 @@ export class OllamaProvider implements AIProvider {
       parsed.model?.type === "MODEL" ? parsed.model.modelId : this.configuredModel;
     return { parsed, model, text: textFromRequest(parsed) };
   }
-  async generate(request: AIInferenceRequest, options: AIProviderExecutionOptions = {}) {
+  async generate(
+    request: AIInferenceRequest,
+    options: AIProviderExecutionOptions = {},
+  ) {
     const started = performance.now();
     const { parsed, model, text } = this.request(request);
     try {
-      const result = await this.queued(() =>
-        this.runtime.generate({
-          model,
-          system: this.systemInstructions(parsed),
-          prompt: text,
-          temperature: parsed.temperature ?? 0.2,
-          maxOutputTokens: parsed.maxOutputTokens ?? 512,
-          priority: "INTERACTIVE_TEXT",
-          timeoutMs: parsed.timeoutMs,
-        }, options),
+      const result = await this.queued(
+        () =>
+          this.runtime.generate(
+            {
+              model,
+              system: this.systemInstructions(parsed),
+              prompt: text,
+              temperature: parsed.temperature ?? 0.2,
+              maxOutputTokens: parsed.maxOutputTokens ?? 512,
+              priority: "INTERACTIVE_TEXT",
+              timeoutMs: parsed.timeoutMs,
+            },
+            options,
+          ),
+        options.signal,
       );
       return AIInferenceResponseSchema.parse({
         requestId: parsed.requestId ?? crypto.randomUUID(),
@@ -185,19 +193,25 @@ export class OllamaProvider implements AIProvider {
       parsed.model?.type === "MODEL" ? parsed.model.modelId : this.configuredModel;
     const started = performance.now();
     try {
-      const result = await this.queued(() =>
-        this.runtime.generateStructured({
-          model,
-          system: this.systemInstructions(parsed),
-          prompt: textFromRequest(parsed),
-          temperature: parsed.temperature ?? 0.05,
-          maxOutputTokens: parsed.maxOutputTokens ?? 512,
-          priority: "INTERACTIVE_TEXT",
-          timeoutMs: parsed.timeoutMs,
-          schemaName: request.schemaName,
-          schemaDescription: "Return JSON only matching the caller-provided schema.",
-          ...(request.jsonSchema ? { jsonSchema: request.jsonSchema } : {}),
-        }, options),
+      const result = await this.queued(
+        () =>
+          this.runtime.generateStructured(
+            {
+              model,
+              system: this.systemInstructions(parsed),
+              prompt: textFromRequest(parsed),
+              temperature: parsed.temperature ?? 0.05,
+              maxOutputTokens: parsed.maxOutputTokens ?? 512,
+              priority: "INTERACTIVE_TEXT",
+              timeoutMs: parsed.timeoutMs,
+              schemaName: request.schemaName,
+              schemaDescription:
+                "Return JSON only matching the caller-provided schema.",
+              ...(request.jsonSchema ? { jsonSchema: request.jsonSchema } : {}),
+            },
+            options,
+          ),
+        options.signal,
       );
       let value: T;
       try {
@@ -228,12 +242,14 @@ export class OllamaProvider implements AIProvider {
   private normalizeError(error: unknown): AIProviderError {
     if (error instanceof AIProviderError) return error;
     const code =
-      error instanceof Error && error.message.includes("timed out")
+      error instanceof Error &&
+      (error.message.includes("timed out") ||
+        ("code" in error && error.code === "INFERENCE_TIMEOUT"))
         ? "TIMEOUT"
         : "PROVIDER_UNAVAILABLE";
     return new AIProviderError(
       code,
-      "Ollama inference failed.",
+      code === "TIMEOUT" ? "Ollama inference timed out." : "Ollama inference failed.",
       this.providerId,
       code === "TIMEOUT" || code === "PROVIDER_UNAVAILABLE",
     );
@@ -244,15 +260,35 @@ export class OllamaProvider implements AIProvider {
       : "Return non-executable assistance only. Never claim authorization, approval, tool use, or completed actions.";
   }
 
-  private async queued<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.running >= this.maxConcurrentRequests)
-      await new Promise<void>((resolve) => this.queue.push(resolve));
-    this.running += 1;
+  private async queued<T>(
+    operation: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    if (this.running >= this.maxConcurrentRequests) {
+      await new Promise<void>((resolve, reject) => {
+        const enter = () => {
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        };
+        const abort = () => {
+          const index = this.queue.indexOf(enter);
+          if (index >= 0) this.queue.splice(index, 1);
+          reject(new Error("Inference cancelled"));
+        };
+        this.queue.push(enter);
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) abort();
+      });
+      // A released slot was handed directly to this waiter.
+    } else this.running += 1;
     try {
+      signal?.throwIfAborted();
       return await operation();
     } finally {
-      this.running -= 1;
-      this.queue.shift()?.();
+      const next = this.queue.shift();
+      if (next) next();
+      else this.running -= 1;
     }
   }
 }
