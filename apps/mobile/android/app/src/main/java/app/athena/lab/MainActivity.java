@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -23,13 +22,11 @@ import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -41,14 +38,14 @@ import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final String PRODUCTION_ORIGIN = "https://athena-lab-athena-lab.up.railway.app";
+    private static final String LAB_ORIGIN = "https://athena-lab-athena-lab.up.railway.app";
     private static final String ISSUER_HOST = "frontend-personal-assistant-production.up.railway.app";
+    private static final String PRODUCTION_ORIGIN = "https://" + ISSUER_HOST;
     private static final String ENTRY = "/mobile-lab.html";
     private static final int PICK_FILE = 1;
     private static final int SAVE_FILE = 2;
     private static final int MAX_EXPORT_BYTES = 2 * 1024 * 1024;
     private static final Pattern ID = Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
-    private static final Pattern HOST = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\\.ts\\.net");
     private static final Set<String> ROUTES = new HashSet<>(Arrays.asList("overview", "studio", "ml", "quantum", "hybrid",
             "mathematics", "verification", "discovery", "experiments", "hardware", "advanced", "cryptography", "research", "settings"));
     private static final Set<String> RECORDS = new HashSet<>(Arrays.asList("project", "graph", "revision", "experiment", "mlRun",
@@ -69,20 +66,11 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         WebView.setWebContentsDebuggingEnabled(false);
-        origin = trustedOrigin(getPreferences(MODE_PRIVATE).getString("origin", PRODUCTION_ORIGIN));
-        pendingRoute = linkRoute(getIntent());
-        if (origin == null) showConnection(null); else openLab();
-    }
-
-    private static String trustedOrigin(String value) {
-        if (PRODUCTION_ORIGIN.equals(value)) return PRODUCTION_ORIGIN;
-        try {
-            URI uri = URI.create(value.trim());
-            if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
-                    || uri.getPort() != -1 || uri.getRawQuery() != null || uri.getRawFragment() != null
-                    || !uri.getRawPath().matches("/?") || !HOST.matcher(uri.getHost()).matches()) return null;
-            return "https://" + uri.getHost();
-        } catch (IllegalArgumentException error) { return null; }
+        // Older builds saved private server overrides. Never reuse them on upgrade.
+        getPreferences(MODE_PRIVATE).edit().remove("origin").apply();
+        origin = PRODUCTION_ORIGIN;
+        pendingRoute = null;
+        openLab();
     }
 
     private static String linkRoute(Intent intent) {
@@ -129,34 +117,17 @@ public final class MainActivity extends Activity {
         title.setTextColor(Color.WHITE);
         content.addView(title);
         TextView status = new TextView(this);
-        status.setText(message == null ? "Open the official app or connect to an approved private server." : message);
+        status.setText(message == null ? "Open the official app." : message);
         status.setPadding(0, dp(12), 0, dp(12));
         content.addView(status);
         Button official = new Button(this);
         official.setText("Open Athena");
         official.setOnClickListener(v -> connect(PRODUCTION_ORIGIN));
         content.addView(official);
-        EditText address = new EditText(this);
-        address.setHint("https://node.tailnet.ts.net");
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setSingleLine(true);
-        content.addView(address);
-        Button connect = new Button(this);
-        connect.setText("Connect");
-        connect.setOnClickListener(v -> {
-            String candidate = trustedOrigin(address.getText().toString());
-            if (candidate == null) { address.setError("Enter an approved HTTPS Tailscale origin."); return; }
-            new AlertDialog.Builder(this).setTitle("Use this private server?").setMessage(candidate)
-                    .setNegativeButton("Cancel", null).setPositiveButton("Connect", (d, w) -> {
-                        connect(candidate);
-                    }).show();
-        });
-        content.addView(connect);
     }
 
     private void connect(String server) {
         origin = server;
-        getPreferences(MODE_PRIVATE).edit().putString("origin", origin).apply();
         openLab();
     }
 
@@ -192,7 +163,7 @@ public final class MainActivity extends Activity {
         retry.setOnClickListener(v -> web.loadUrl(origin + ENTRY));
         content.addView(retry);
         Button server = new Button(this);
-        server.setText("Change server");
+        server.setText("Disconnect");
         server.setVisibility(View.GONE);
         server.setOnClickListener(v -> confirmDisconnect());
         content.addView(server);
@@ -202,9 +173,19 @@ public final class MainActivity extends Activity {
         browserPane.addView(web, new LinearLayout.LayoutParams(-1, -1));
         web.setBackgroundColor(Color.rgb(10, 16, 24));
         configureWeb(web);
-        web.getSettings().setSupportMultipleWindows(PRODUCTION_ORIGIN.equals(origin));
+        web.getSettings().setSupportMultipleWindows(LAB_ORIGIN.equals(origin));
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (view == web && request.isForMainFrame() && request.hasGesture()
+                        && PRODUCTION_ORIGIN.equals(origin) && trustedPage(Uri.parse(view.getUrl()))
+                        && (LAB_ORIGIN + ENTRY).equals(request.getUrl().toString())) {
+                    closeExportPort();
+                    ((android.view.ViewGroup) view.getParent()).removeView(view);
+                    web = null;
+                    getWindow().getDecorView().post(view::destroy);
+                    connect(LAB_ORIGIN);
+                    return true;
+                }
                 return !request.isForMainFrame() || !trustedPage(request.getUrl());
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -235,7 +216,7 @@ public final class MainActivity extends Activity {
                     server.setVisibility(View.GONE);
                     view.setVisibility(View.VISIBLE);
                     CookieManager.getInstance().flush();
-                    connectExports(view);
+                    if (LAB_ORIGIN.equals(origin)) connectExports(view);
                     if (pendingRoute != null) { openRoute(pendingRoute); pendingRoute = null; }
                 });
             }
@@ -249,7 +230,7 @@ public final class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, android.os.Message result) {
-                if (!userGesture || view != web || !PRODUCTION_ORIGIN.equals(origin)
+                if (!userGesture || view != web || !LAB_ORIGIN.equals(origin)
                         || !trustedPage(Uri.parse(view.getUrl())) || signInWindow != null) return false;
                 openSignInWindow(result);
                 return true;
@@ -402,7 +383,13 @@ public final class MainActivity extends Activity {
         if (web == null) { super.onBackPressed(); return; }
         web.evaluateJavascript("(() => { const dialog = [...document.querySelectorAll('dialog[open]')].pop(); if (!dialog) return false; dialog.close(); return true; })()", handled -> {
             if ("true".equals(handled) || web == null) return;
-            if (web.canGoBack()) web.goBack(); else finish();
+            if (web.canGoBack()) web.goBack();
+            else if (LAB_ORIGIN.equals(origin)) {
+                closeExportPort();
+                ((android.view.ViewGroup) web.getParent()).removeView(web);
+                web.destroy();
+                connect(PRODUCTION_ORIGIN);
+            } else finish();
         });
     }
 
