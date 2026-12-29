@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+def signingVariables = ['ATHENA_ANDROID_KEYSTORE', 'ATHENA_ANDROID_STORE_PASSWORD',
+                        'ATHENA_ANDROID_KEY_ALIAS', 'ATHENA_ANDROID_KEY_PASSWORD']
+def releaseSigning = signingVariables.collectEntries { [(it): providers.environmentVariable(it).orNull] }
+
+android {
+    namespace 'app.athena.lab'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.athena.lab'
+        minSdk 26
+        targetSdk 34
+        versionCode 3
+        versionName '0.3.0'
+    }
+    if (releaseSigning.values().every { it }) {
+        signingConfigs {
+            release {
+                storeFile file(releaseSigning.ATHENA_ANDROID_KEYSTORE)
+                storePassword releaseSigning.ATHENA_ANDROID_STORE_PASSWORD
+                keyAlias releaseSigning.ATHENA_ANDROID_KEY_ALIAS
+                keyPassword releaseSigning.ATHENA_ANDROID_KEY_PASSWORD
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.release
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (graph.hasTask(':app:bundleRelease') || graph.hasTask(':app:assembleRelease')) {
+        if (releaseSigning.values().any { !it }) {
+            throw new GradleException('Protected Android release signing is required.')
+        }
+    }
+}
