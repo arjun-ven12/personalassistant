@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+export const LabHandoffChallengeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const LabHandoffIssueSchema = z.object({ challenge: LabHandoffChallengeSchema }).strict();
+export const LabHandoffAcceptSchema = z.object({
+  proof: z.string().max(2048).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/),
+}).strict();
+
+export const LabHandoffOriginSchema = z.url().refine((value) => {
+  const parsed = new URL(value);
+  return parsed.protocol === "https:" && parsed.origin === value;
+});
+
 export const AccountStatusSchema = z.enum(["ACTIVE", "LOCKED", "PENDING", "DISABLED"]);
 
 export const UserSchema = z

@@ -48,7 +48,7 @@ export const ApiEnvironmentSchema = z
     PRIVATE_NETWORK_REQUIRED: booleanValue.default(true),
     TAILSCALE_REQUIRED: booleanValue.default(false),
     TAILSCALE_FUNNEL_ENABLED: booleanValue.default(false),
-    NETWORK_VERIFIER_MODE: z.enum(["unknown", "tailscale", "test"]).default("unknown"),
+    NETWORK_VERIFIER_MODE: z.enum(["unknown", "tailscale", "test", "public-cloud"]).default("unknown"),
     TAILSCALE_EXPECTED_DNS_NAME: z.string().trim().min(1).max(255).optional(),
     TAILSCALE_EXPECTED_TAGS: csv.default([]),
     TAILSCALE_LOCALAPI_SOCKET: z
@@ -125,6 +125,7 @@ export const ApiEnvironmentSchema = z
     AUTH_ALLOW_OWNER_BOOTSTRAP: booleanValue.default(true),
     COMMERCIAL_LOCAL_INFERENCE: booleanValue.default(false),
     COMMERCIAL_PREVIEW_PRO: booleanValue.default(false),
+    COMMERCIAL_NO_CHARGE_PRO: booleanValue.default(false),
     COMMERCIAL_SIGNUP_ENABLED: booleanValue.default(false),
     COMMERCIAL_ADMIN_OWNER_ID: z.uuid().optional(),
     PADDLE_SANDBOX_API_KEY: optionalSecret,
@@ -462,9 +463,9 @@ export const ApiEnvironmentSchema = z
         ],
         [
           !environment.TAILSCALE_REQUIRED &&
-            environment.NETWORK_VERIFIER_MODE === "unknown",
+            environment.NETWORK_VERIFIER_MODE === "public-cloud",
           "NETWORK_VERIFIER_MODE",
-          "Cloud production must not trust Tailscale identity headers or a test verifier.",
+          "Cloud production requires the public-only network verifier.",
         ],
         [
           environment.TRUSTED_PROXY_MODE === "one-hop" ||

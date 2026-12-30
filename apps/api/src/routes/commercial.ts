@@ -5,6 +5,8 @@ import {
   PaymentCustomerBindingSchema,
   RegisterRequestSchema,
   AuthSuccessResponseSchema,
+  type ProductAccount,
+  type ProductPlanConfiguration,
   ProductAccountSchema,
   ProductPlanConfigurationSchema,
   OnboardingUpdateSchema,
@@ -44,7 +46,10 @@ export const registerCommercialRoutes = (
   signupEnabled = false,
   previewPro = false,
   fixtureAccountsOnly = false,
+  noChargePro = false,
 ) => {
+  // Hosted self-service never enables local engineering, compute or sandbox billing.
+  const allowSwitch = !sandbox && (noChargePro || (previewPro && !production));
   const service = database
     ? new OnboardingService(new PostgresOnboardingStore(database))
     : production
@@ -123,6 +128,23 @@ export const registerCommercialRoutes = (
   );
   const plans = database ? new CommercialPlanStore(database) : undefined;
   const accounts = database ? new CommercialAccountStore(database) : undefined;
+  const canChangePlan = async (
+    account: ProductAccount,
+    catalog: ProductPlanConfiguration[],
+  ) => {
+    if (!database || !allowSwitch || account.state !== "ACTIVE" || account.validUntil ||
+        account.plan === "BUSINESS" || account.featureOverrides.length ||
+        (account.plan === "PRO" && account.source !== "PROMOTION") ||
+        (account.plan === "FREE" && !["SUBSCRIPTION", "PROMOTION"].includes(account.source))) return false;
+    const target = account.plan === "FREE" ? "PRO" : "FREE";
+    if (!catalog.some(plan => plan.plan === target && plan.enabled)) return false;
+    if (catalog.some(plan => plan.plan !== "BUSINESS" &&
+        (plan.monthlyPriceId || plan.annualPriceId || plan.usagePriceId))) return false;
+    const binding = await database.pool.query(
+      "SELECT 1 FROM commercial_paddle_bindings WHERE owner_id=$1", [account.ownerId],
+    );
+    return binding.rowCount === 0;
+  };
   const checkout =
     database && sandbox && !production
       ? new SandboxCheckoutService(database, sandbox)
@@ -220,7 +242,7 @@ export const registerCommercialRoutes = (
       const sandboxSkus = checkout ? await checkout.options(ownerId) : [];
       return CommercialStatusSchema.parse({
         mode: account ? "COMMERCIAL_ACCOUNT" : "PRIVATE_WORKSPACE",
-        previewPro: Boolean(account && previewPro && !production && !sandbox),
+        previewPro: account ? await canChangePlan(account, planRecords) : false,
         engineeringEnabled: Boolean(
           context.commercialEngineering &&
           account?.plan === "PRO" &&
@@ -480,30 +502,28 @@ export const registerCommercialRoutes = (
     target: "FREE" | "PRO",
     current?: string,
   ) => {
-    if (!database || production || !previewPro || sandbox)
+    if (!database || !allowSwitch)
       throw new ApiSecurityError(
         403,
         "PLAN_SELECTION_DISABLED",
         "Plan changes are unavailable.",
       );
     const locked = await database.pool.query<{ record: unknown }>(
-      "SELECT record FROM commercial_accounts WHERE owner_id=$1 FOR UPDATE",
+      `SELECT a.record FROM commercial_accounts a
+       JOIN owners o ON a.owner_id=o.id
+       WHERE a.owner_id=$1 AND o.account_kind='CUSTOMER'
+       FOR UPDATE OF a`,
       [ownerId],
     );
     const account = ProductAccountSchema.safeParse(locked.rows[0]?.record);
-    if (
-      !account.success ||
-      account.data.ownerId !== ownerId ||
-      account.data.state !== "ACTIVE" ||
-      account.data.validUntil ||
-      account.data.plan === "BUSINESS" ||
-      account.data.featureOverrides.length ||
-      (account.data.plan === "PRO" && account.data.source !== "PROMOTION")
-    )
+    // Hold plan prices stable until the customer change and its audit commit.
+    await database.pool.query("SELECT plan FROM commercial_plan_configurations WHERE plan IN ('FREE','PRO') ORDER BY plan FOR SHARE");
+    const catalog = await new CommercialPlanStore(database).list();
+    if (!account.success || account.data.ownerId !== ownerId || !(await canChangePlan(account.data, catalog)))
       throw new ApiSecurityError(
         403,
         "PLAN_CHANGE_DENIED",
-        "This account requires a plan review.",
+        "Plan changes are unavailable for this account.",
       );
     if (current && current !== account.data.plan)
       throw new ApiSecurityError(
@@ -512,7 +532,7 @@ export const registerCommercialRoutes = (
         "Your plan changed. Review the current plan.",
       );
     if (target === account.data.plan) return;
-    const plan = (await new CommercialPlanStore(database).list()).find(
+    const plan = catalog.find(
       (item) => item.plan === target && item.enabled,
     );
     if (!plan) throw new ApiSecurityError(403, "PLAN_INACTIVE", "Plan is unavailable.");
@@ -540,7 +560,7 @@ export const registerCommercialRoutes = (
     async (request) => {
       const ownerId = context.security.getIdentity(request).user.id;
       const input = PreviewPlanChangeSchema.parse(request.body);
-      if (!database || !previewPro || production || sandbox)
+      if (!database || !allowSwitch)
         throw new ApiSecurityError(
           403,
           "PLAN_SELECTION_DISABLED",
@@ -560,7 +580,7 @@ export const registerCommercialRoutes = (
           ipAddress: request.ip,
           requestId: request.id,
           outcome: "SUCCESS",
-          reason: "Customer changed preview plan.",
+          reason: "Customer changed their no-charge plan.",
         });
         return { plan: input.target };
       });
@@ -593,6 +613,14 @@ export const registerCommercialRoutes = (
               "Complete onboarding first.",
             );
           await selectPlan(ownerId, input.selectedPlan);
+          await context.identity.store.appendAudit({
+            eventType: "COMMERCIAL_CONFIGURATION_UPDATED",
+            userId: ownerId,
+            ipAddress: request.ip,
+            requestId: request.id,
+            outcome: "SUCCESS",
+            reason: "Customer selected a no-charge plan during onboarding.",
+          });
         }
         const result = await available().save(ownerId, {
           version: input.version,

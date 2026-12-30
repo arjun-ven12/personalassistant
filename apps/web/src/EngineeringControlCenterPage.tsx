@@ -33,7 +33,9 @@ export const EngineeringControlCenterPage = ({
   privateWorkspace = true,
   canRead = true,
   engineeringEnabled = false,
+  deliveryId,
 }: {
+  deliveryId?: string | null;
   privateWorkspace?: boolean;
   canRead?: boolean;
   engineeringEnabled?: boolean;
@@ -132,8 +134,8 @@ export const EngineeringControlCenterPage = ({
   );
   useEffect(() => {
     if (!selectedId && deliveries.data?.deliveries[0])
-      setSelectedId(deliveries.data.deliveries[0].id);
-  }, [deliveries.data, selectedId]);
+      setSelectedId(deliveries.data.deliveries.find(item => item.id === deliveryId)?.id ?? deliveries.data.deliveries[0].id);
+  }, [deliveries.data, selectedId, deliveryId]);
   useEffect(() => {
     if (!rootId && eligibleRoots[0]) setRootId(eligibleRoots[0].id);
   }, [eligibleRoots, rootId]);
@@ -394,7 +396,9 @@ export const EngineeringControlCenterPage = ({
               {chat?.models.map(model=><option key={model} value={model}>ChatGPT · {model}</option>)}
               {cloudModel && !chat?.models.includes(cloudModel) && <option value={cloudModel}>ChatGPT · reconnect required</option>}
             </select>
-            {!chat && <a href="/ai">Connect ChatGPT in AI</a>}
+            {!chat && (providers.data?.chatgptConnectedElsewhere && !providers.isError
+              ? <small>ChatGPT is connected in another session. Start the project there to use that connection.</small>
+              : <a href="/ai">Connect ChatGPT in AI</a>)}
             {cloudModel && <small>Review sharing before this build starts.</small>}
           </div>}
           {sharingError && <p role="alert">{sharingError}</p>}

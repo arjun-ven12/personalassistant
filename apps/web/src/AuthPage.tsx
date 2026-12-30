@@ -7,12 +7,15 @@ import { ApiClientError, type ApiClient } from "./api.js";
 export const AuthPage = ({
   apiClient,
   onRegistered,
+  handoff,
 }: {
   apiClient: ApiClient;
-  onRegistered?: () => void;
+  handoff?: React.ReactNode;
+  onRegistered?: (plan: "FREE" | "PRO") => void;
 }) => {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"login" | "customer" | "register">("login");
+  const [plan, setPlan] = useState<"FREE" | "PRO">("FREE");
   const [visible, setVisible] = useState(false);
   const signup = useQuery({
     queryKey: ["commercial-signup-status"],
@@ -47,7 +50,7 @@ export const AuthPage = ({
         session: result.session,
       });
       setError(null);
-      if (mode !== "login") onRegistered?.();
+      if (mode !== "login") onRegistered?.(mode === "customer" ? plan : "FREE");
       await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
     },
     onError: (reason) => {
@@ -86,6 +89,20 @@ export const AuthPage = ({
           </p>
         </div>
         <form onSubmit={submit}>
+          {mode === "customer" && (
+            <fieldset className="signup-plan">
+              <legend>Choose a plan</legend>
+              {(["FREE", "PRO"] as const).map(item => (
+                <button key={item} type="button" aria-pressed={plan === item}
+                  disabled={authenticate.isPending} onClick={() => setPlan(item)}>
+                  {item === "FREE" ? "Free" : "Pro"}
+                </button>
+              ))}
+              <small>{plan === "PRO"
+                ? "Confirm Pro at the end of setup. No card or payment required."
+                : "Start with Free. You can upgrade later in Settings."}</small>
+            </fieldset>
+          )}
           {mode !== "login" ? (
             <label>
               Display name
@@ -140,6 +157,7 @@ export const AuthPage = ({
                   : "Create owner"}
           </button>
         </form>
+        {mode === "login" && handoff}
         {mode === "login" ? (
           <>
             <button
@@ -150,7 +168,7 @@ export const AuthPage = ({
                 setMode("customer");
               }}
             >
-              Create a free account
+              Create an account
             </button>
             <details>
               <summary>Private workspace setup</summary>

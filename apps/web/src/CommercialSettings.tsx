@@ -143,7 +143,7 @@ export function CommercialSettings({ apiClient }: { apiClient: ApiClient }) {
         <div className="account-switch">
           {confirming ? <>
             <p>{target === "PRO"
-              ? "Pro preview includes higher limits and access to Demonstrations and Spatial. No payment required."
+              ? "Pro starts immediately. No card is required, and you won’t be charged automatically later."
               : "Free limits apply immediately. You’ll lose access to Pro features. Your saved work and preferences stay intact."}</p>
             <div>
               <button type="button" disabled={switchPlan.isPending} onClick={() => setConfirming(false)}>Cancel</button>

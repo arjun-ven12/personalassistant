@@ -12,7 +12,7 @@ import {
   Sparkles,
   TimerReset,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import type { ApiClient } from "./api.js";
 
@@ -23,7 +23,7 @@ const statusClass = (status: string) =>
       ? "warning-text"
       : "success-text";
 
-export const TasksPage = ({ apiClient }: { apiClient: ApiClient }) => {
+export const TasksPage = ({ apiClient, selected }: { apiClient: ApiClient; selected?: string | null }) => {
   const queryClient = useQueryClient();
   const [name, setName] = useState("Morning engineering briefing");
   const [goal, setGoal] = useState(
@@ -63,6 +63,10 @@ export const TasksPage = ({ apiClient }: { apiClient: ApiClient }) => {
     onSuccess: refresh,
   });
   const data = taskCenter.data;
+  const focus = data?.tasks.find(task => task.id === selected);
+  useEffect(() => {
+    if (focus) document.getElementById("task-" + focus.id)?.focus();
+  }, [focus]);
   const waitingApproval =
     data?.tasks.filter((task) => task.status === "waiting_approval").length ?? 0;
   const scheduled =
@@ -164,8 +168,8 @@ export const TasksPage = ({ apiClient }: { apiClient: ApiClient }) => {
         <h2>
           <CalendarClock size={18} /> Upcoming and active tasks
         </h2>
-        {data?.tasks.slice(0, 8).map((task) => (
-          <article className="panel" key={task.id}>
+        {(focus ? [focus, ...data!.tasks.filter(task => task.id !== focus.id)] : data?.tasks)?.slice(0, 8).map((task) => (
+          <article className="panel" key={task.id} id={"task-" + task.id} tabIndex={-1}>
             <p className="eyebrow">
               {task.type} ·{" "}
               <span className={statusClass(task.status)}>{task.status}</span> ·{" "}

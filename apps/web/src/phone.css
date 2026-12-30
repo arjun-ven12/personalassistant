@@ -1,6 +1,6 @@
 .phone-dock, .phone-overview, .phone-sheet { display: none; }
 
-@media (max-width: 800px) {
+@media (max-width: 800px), (pointer: coarse) and (max-height: 500px) {
   :root {
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     --bg: #090b12;
@@ -43,7 +43,7 @@
   .app-shell .content > :not(.phone-dock,.phone-sheet) { max-width: 100%; min-width: 0; }
   .app-shell button, .auth-card button { min-height: 44px; touch-action: manipulation; }
   body :is(.app-shell,.auth-card) :is(input:not([type=checkbox],[type=radio],[type=range]),select,textarea) { font-size: 16px; min-height: 44px; max-width: 100%; min-width: 0; }
-  .app-shell :is(.phone-dock,.phone-sheet,.phone-overview) button {
+  .app-shell :is(.phone-dock,.phone-sheet,.phone-overview) :is(button,a) {
     display: flex; gap: 10px; align-items: center; padding: 0;
     border: none; background: none; box-shadow: none; color: inherit; font-family: var(--sans);
   }
@@ -91,7 +91,7 @@
   .phone-sheet label input { padding: 0; flex: 1; border: 0; background: none; }
   .phone-results { overflow: auto; overscroll-behavior: contain; padding-bottom: 20px; }
   .phone-results h3 { margin: 22px 0 8px; font: 550 13px var(--sans); color: var(--text-2); }
-  .app-shell .phone-results button { width: 100%; min-height: 52px; border-bottom: 1px solid #ffffff0d; border-radius: 0; font-size: 16px; font-weight: 500; }
+  .app-shell .phone-results :is(button,a) { width: 100%; min-height: 52px; border-bottom: 1px solid #ffffff0d; border-radius: 0; font-size: 16px; font-weight: 500; }
   .phone-results svg { color: #aebaff; }
   .phone-results svg + svg { margin-left: auto; color: #8990a6; }
   .auth-shell { padding: max(18px,env(safe-area-inset-top)) 16px max(18px,env(safe-area-inset-bottom)); min-height: 100dvh; }
@@ -109,7 +109,7 @@
 }
 
 .phone-controls { display: none; }
-@media (max-width: 800px) {
+@media (max-width: 800px), (pointer: coarse) and (max-height: 500px) {
   .app-shell .topbar { gap: 6px; padding-inline: 12px; }
   .topbar .brand-cluster > div { display: none; }
   .topbar .owner-menu { flex: 1; order: 1; justify-content: start; }
@@ -140,7 +140,7 @@
 }
 
 .phone-reply, .app-shell button.phone-silence, .app-shell button.phone-add-company { display: none; }
-@media (max-width: 800px) {
+@media (max-width: 800px), (pointer: coarse) and (max-height: 500px) {
   .app-shell button.phone-add-company, .app-shell button.phone-silence { display: inline-flex; }
   .app-shell button.phone-add-company { margin-top: 14px; }
   .app-shell .phone-reply { display: block; font: 500 16px/1.5 var(--sans); margin-block: 14px; }
@@ -177,3 +177,59 @@
   .phone-overview > div button { min-width: 0; }
   .app-shell :is(.phone-dock,.phone-sheet,.phone-overview) button:focus-visible { outline: 2px solid var(--accent); }
 }
+
+.phone-home { display: none; }
+.objective-pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+@media (max-width: 800px), (pointer: coarse) and (max-height: 500px) {
+  .app-shell .workspace-recommendations { display: none; }
+  .phone-home, .phone-ask {
+    display: grid; gap: 12px; min-width: 0; font-family: var(--sans);
+  }
+  .phone-home { padding: 18px; border-radius: 20px; background: var(--surface); }
+  .phone-home header, .phone-ask header, .phone-ask form {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .phone-home h2, .phone-ask h1 { margin: 0; font: 650 21px var(--sans); }
+  .phone-home p { margin: 0; color: var(--text-2); }
+  .phone-home > button { border-radius: 14px; }
+  .app-shell .phone-sheet .phone-lab {
+    padding: 18px; margin: 12px 0; border-radius: 18px;
+    background: linear-gradient(110deg, #34315b, #1d3454); color: white; text-align: left;
+    font-size: 19px; font-weight: 650;
+  }
+  .phone-lab span { flex: 1; }
+  .phone-lab small { display: block; color: #d3dcff; font-size: 13px; font-weight: 450; margin-top: 5px; }
+  .app-shell .objectives-workspace { display: block; }
+  .app-shell .objectives-workspace > [hidden] { display: none; }
+  .app-shell .objectives-page:has(.objective-detail:not([hidden])) .objective-stats,
+  .app-shell .objectives-header p { display: none; }
+  .objective-detail { scroll-margin-top: 12px; }
+  .app-shell .phone-ask {
+    height: 100%; grid-template-rows: auto auto minmax(0,1fr) auto auto;
+  }
+  .phone-ask header { grid-row: 1; }
+  .phone-ask select { grid-row: 2; width: 100%; }
+  .ask-history { grid-row: 3; overflow-y: auto; overscroll-behavior: contain; }
+  .ask-turn { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+  .ask-turn p { margin: 0; padding: 13px 15px; border-radius: 18px; max-width: 90%; white-space: pre-wrap; line-height: 1.5; }
+  .ask-turn strong { display: block; margin-bottom: 4px; font-size: 12px; color: #d6dcff; }
+  .ask-user { align-self: flex-end; background: #394992; }
+  .ask-athena { align-self: flex-start; background: var(--surface); }
+  .phone-ask form input { flex: 1; border-radius: 22px; padding: 0 14px; }
+  .phone-ask button { border-radius: 50%; min-width: 44px; display: grid; place-items: center; }
+  .phone-ask form button:last-child { background: #5064cd; color: white; }
+  .app-shell .content:has(.phone-ask) { padding-bottom: 12px; }
+  .app-shell .content:has(.phone-ask) > .phone-ask { min-height: 320px; }
+  .app-shell .content:has(.lab-workspace) .lab-mobile-nav { bottom: var(--dock); padding-bottom: 6px; }
+  .app-shell .content:has(.lab-workspace) { padding-bottom: 76px; overflow: auto; }
+  body:has(.phone-ask, .lab-workspace) .persistent-voice-overlay { display: none; }
+  .app-shell .phone-ask { overflow: hidden; }
+  .app-shell .phone-ask form { grid-row: 5; }
+}
+
+.signup-plan { margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.signup-plan legend { margin-bottom: 8px; }
+.signup-plan button { border-radius: 12px; border: 1px solid #838da780; padding: 10px; background: transparent; color: inherit; }
+.signup-plan button[aria-pressed="true"] { border-color: #9eabff; background: #394975; color: white; }
+.signup-plan small { grid-column: 1 / -1; line-height: 1.45; }

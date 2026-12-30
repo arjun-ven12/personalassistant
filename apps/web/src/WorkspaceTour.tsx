@@ -19,7 +19,7 @@ function useTourAnchor(path: string, deviceGuide: boolean, target?: string) {
   useLayoutEffect(() => {
     const panel = card.current;
     if (!panel) return;
-    const mobile = window.matchMedia("(max-width: 800px)");
+    const mobile = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-height: 500px)");
     let anchor: HTMLElement | null = null;
     let frame = 0;
     const position = () => {
@@ -170,9 +170,10 @@ export function WorkspaceTour({tier, finish, pathname, navigate, canPair, skip}:
   skip: () => void;
 }) {
   const limits = workspaceLimits[tier];
+  const phone = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-height: 500px)").matches;
   const steps = [
-    {path:"/", title:"Home", copy:"Start with a recommended shortcut, or select a node in the Athena Brain to inspect its current activity."},
-    {path:"/conversation", title:"Conversation", copy:"Ask Athena to draft a brief or explain a topic. Use Voice to speak your request and Memory to review saved context."},
+    {path:"/", title:"Home", copy:phone ? "Review approvals and see which agents are running. Open Settings to personalise Athena." : "Start with a recommended shortcut, or select a node in the Athena Brain to inspect its current activity."},
+    {path:"/conversation", title:phone ? "Ask" : "Conversation", copy:phone ? "Type a message or tap the microphone to speak. Select a conversation to view its history." : "Ask Athena to draft a brief or explain a topic. Use Voice to speak your request and Memory to review saved context."},
     {path:"/agents", title:"Agents", copy:`Choose a specialist for your task. Workforce shows how agents coordinate.${limits.agents ? ` Your plan allows ${limits.agents} active agents.` : ""}`},
     {path:"/objectives", title:"Objectives", copy:"Describe a result you want, such as a market research brief. Review the proposed work before starting it."},
     {path:"/workflows", title:"Workflows", copy:"Combine repeatable steps into a workflow. In Automation, use Tasks and schedules to decide when work should run."},
@@ -180,7 +181,7 @@ export function WorkspaceTour({tier, finish, pathname, navigate, canPair, skip}:
     {path:"/devices", title:"Devices", copy:canPair ? "Connect your Mac to build projects locally. Open Devices to follow the pairing steps." :
       "Device pairing is unavailable for this account. Check your plan and local setup in Settings."},
     ...(canPair ? [{path:"/engineering", title:"Engineering", copy:"Choose New project and your paired Mac’s development root. Describe the product, select Build and review any requested approval."}] : []),
-    {path:"/settings", title:"Settings", copy:"Review your plan, update your preferences or replay this tour. The plan badge in the header takes you here."},
+    {path:"/settings", title:"Settings", copy:phone ? "Open your profile to review the plan, personalise Athena or edit Home." : "Review your plan, update your preferences or replay this tour."},
   ];
   const [index, setIndex] = useState(() => Math.max(0, steps.findIndex(step => step.path === pathname)));
   const step = steps[index] ?? steps[0]!;

@@ -1,4 +1,5 @@
 import { CloudCompute } from "./CloudCompute.js";
+import { useEffect } from "react";
 import { ModelConnections } from "./ModelConnections.js";
 import { ArrowUpRight, ChevronRight, Laptop, Sparkles, Compass, UserRound } from "lucide-react";
 import "./account-settings.css";
@@ -7,13 +8,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ApiClient } from "./api.js";
 
-export const SettingsPage = ({ apiClient, onPersonalise, email, onReplay }: {
+export const SettingsPage = ({ apiClient, onPersonalise, email, onReplay, showCompute }: {
+  showCompute?: boolean;
   apiClient: ApiClient;
   onPersonalise?: () => void;
   email?: string;
   onReplay?: (() => void) | undefined;
 }) => {
   const queryClient = useQueryClient();
+  useEffect(() => {
+    if (showCompute) document.getElementById("account-compute")?.scrollIntoView();
+  }, [showCompute]);
   const sessions = useQuery({
     queryKey: ["sessions"],
     queryFn: apiClient.getSessions,
@@ -34,7 +39,7 @@ export const SettingsPage = ({ apiClient, onPersonalise, email, onReplay }: {
         <span className="account-avatar">{email ? email[0]?.toUpperCase() : <UserRound />}</span>
         <div><h1 id="settings-heading">Account settings</h1>{email && <p>{email}</p>}</div>
       </header>
-      <CloudCompute apiClient={apiClient}/>
+      <div id="account-compute"><CloudCompute apiClient={apiClient}/></div>
       <div className="account-grid">
         <CommercialSettings apiClient={apiClient} />
         <ModelConnections apiClient={apiClient} mode="settings"/>

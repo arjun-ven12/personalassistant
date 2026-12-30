@@ -87,6 +87,7 @@ export const OnboardingRoleSchema = z.enum([
   "Business professional",
   "Educator",
   "Independent professional",
+  "Financial analyst",
   "Other",
 ]);
 export const OnboardingExperienceSchema = z.enum([
@@ -99,8 +100,29 @@ const uniqueStrings = z
   .array(z.string().trim().min(1).max(100))
   .max(20)
   .refine((values) => new Set(values).size === values.length, "Duplicate selections");
+const homeShortcuts = z.enum([
+  "agents", "engineering", "marketing", "conversation", "workflows", "automation",
+  "memory", "devices", "settings", "companies", "lab", "workspace", "applications",
+  "ai", "objectives", "skills", "repositories", "research", "design", "integrations",
+]);
+const homeTopics = z.enum([
+  "goals", "agents", "workflows", "conversations", "documents", "engineering",
+  "campaigns", "integrations", "schedules",
+]);
+const distinct = (items: string[]) => new Set(items).size === items.length;
+
 export const OnboardingPreferencesSchema = z
   .object({
+    home: z.object({
+      sections: z.array(z.enum(["progress","shortcuts","chats","work","activity","compute"])).length(6)
+        .refine(items => new Set(items).size === items.length),
+      hidden: z.array(z.enum(["progress","shortcuts","chats","work","activity","compute"])).max(6),
+      pins: z.array(homeShortcuts).max(8).refine(distinct),
+      hiddenPins: z.array(homeShortcuts).max(homeShortcuts.options.length).refine(distinct).optional(),
+      preferredName: z.string().trim().max(48).regex(/^[^\p{C}]*$/u).optional(),
+      topics: z.array(homeTopics).max(homeTopics.options.length).refine(distinct),
+      recommendations: z.boolean()
+    }).strict().refine(value => !value.pins.some(pin => value.hiddenPins?.includes(pin))).optional(),
     stage: z.number().int().min(1).max(7),
     roles: z
       .array(OnboardingRoleSchema)

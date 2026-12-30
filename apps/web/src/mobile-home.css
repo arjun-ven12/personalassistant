@@ -1,0 +1,500 @@
+@media (max-width: 800px), (pointer: coarse) and (max-height: 500px) {
+  .app-shell.home-shell:has(.mobile-home) {
+    --mint: #78ebd5;
+    --home-ink: #edf5ff;
+    --home-muted: #a7b9ce;
+    --home-rule: #b7dfff1c;
+    background: #090f1d;
+  }
+  .app-shell.home-shell:has(.mobile-home) .topbar {
+    min-height: 58px;
+    padding: 6px 14px;
+    gap: 6px;
+    background: #090f1d;
+  }
+  .home-shell:has(.mobile-home) .topbar .brand-cluster {
+    min-width: max-content;
+    gap: 7px;
+  }
+  .home-shell:has(.mobile-home) .topbar .brand-cluster > div {
+    display: block;
+  }
+  .home-shell .topbar .brand-mark {
+    color: #042539;
+    background: linear-gradient(130deg, #a4ffe9, #25c1b8);
+  }
+  .home-shell .topbar .product-name {
+    color: var(--home-ink);
+    font-size: 18px;
+  }
+  .home-shell:has(.mobile-home) .topbar .owner-menu:not(:has(.company-switcher)),
+  .home-shell:has(.mobile-home) .workspace-plan {
+    display: none;
+  }
+  .home-shell:has(.mobile-home) .owner-menu:has(.company-switcher) {
+    flex: 1;
+    min-width: 0;
+    order: 0;
+  }
+  .home-shell:has(.mobile-home) .company-switcher {
+    min-width: 0;
+    width: 100%;
+  }
+  .home-shell:has(.mobile-home) .company-switcher select {
+    background: #151f30;
+    border: 0;
+    max-width: 100%;
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .mh-header {
+    order: 2;
+    margin-left: auto;
+  }
+  .mh-tools {
+    display: flex;
+    align-items: center;
+  }
+  .app-shell .mh-tools button {
+    border: 0;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 44px;
+    padding: 0 4px;
+    color: var(--home-ink);
+    box-shadow: none;
+    font: 600 12px var(--sans);
+    position: relative;
+  }
+  .app-shell .mh-tools button:first-child {
+    color: var(--mint);
+    font-size: 11px;
+  }
+  .mh-tools b {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    font-size: 11px;
+    color: #1b101c;
+    background: #ffb1b8;
+    border-radius: 12px;
+    padding: 2px 5px;
+  }
+  .app-shell .mh-tools .mh-avatar {
+    min-width: 44px;
+    font-size: 15px;
+    color: #c8fff3;
+    background: radial-gradient(circle, #184144 49%, transparent 51%);
+  }
+  .home-shell:has(.company-switcher) .mh-tools span,
+  .home-shell:has(.company-switcher) .topbar .brand-cluster > div {
+    display: none;
+  }
+  .app-shell.home-shell:has(.mobile-home) > .content {
+    background:
+      radial-gradient(ellipse at 70% 0%, #14253c77, transparent 55%),
+      linear-gradient(#090f1d, #0a101c 65%, var(--bg));
+    padding: 0 clamp(14px, 4.6vw, 24px) 36px;
+    overscroll-behavior-y: contain;
+  }
+  .home-shell .content:has(.mobile-home) .phone-overview,
+  body:has(.mobile-home) .persistent-spatial-panel {
+    display: none;
+  }
+  .mobile-home {
+    color: var(--home-ink);
+    font: 400 15px/1.45 var(--sans);
+    max-width: 620px;
+    margin: auto;
+    padding-top: 16px;
+  }
+  .mobile-home :is(h1, h2, p, section, header, footer) {
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    text-transform: none;
+    text-align: left;
+    letter-spacing: normal;
+    color: inherit;
+    min-width: 0;
+  }
+  .mobile-home h1 {
+    font: 620 clamp(23px, 6.6vw, 32px)/1.22 var(--sans);
+    letter-spacing: -0.95px;
+    overflow-wrap: anywhere;
+  }
+  .mobile-home :is(p, small) {
+    display: block;
+    color: var(--home-muted);
+    font: 400 13px/1.5 var(--sans);
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+  }
+  .mobile-home h2,
+  .home-editor h2 {
+    font: 620 18px/1.35 var(--sans);
+    letter-spacing: -0.45px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .app-shell .mobile-home button,
+  .app-shell .topbar .mh-stop {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--mint);
+    box-shadow: none;
+    font: 550 14px/1.35 var(--sans);
+    letter-spacing: normal;
+    text-align: left;
+    text-transform: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    transition:
+      opacity 0.16s,
+      transform 0.16s;
+  }
+  .mobile-home svg,
+  .mh-tools svg {
+    flex-shrink: 0;
+  }
+  .mobile-home button:active {
+    opacity: 0.74;
+    transform: scale(0.985);
+  }
+  .app-shell :is(.mobile-home, .mh-tools, .home-editor) :focus-visible {
+    outline: 2px solid #85f3df;
+    outline-offset: 2px;
+  }
+  .mobile-home header,
+  .mobile-home footer,
+  .mh-summary,
+  .home-editor :is(header, footer, div) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mh-summary {
+    margin: 4px 0 14px;
+    min-height: 30px;
+  }
+  .mh-summary p {
+    margin: 0;
+    font-size: 14px;
+  }
+  .app-shell .mobile-home .mh-stop,
+  .app-shell .topbar .mh-stop {
+    color: #ffb1b8;
+    font-size: 12px;
+    flex-shrink: 0;
+    max-width: 48%;
+  }
+  .app-shell .topbar:has(.mh-stop) .brand-cluster > div {
+    display: none;
+  }
+  .app-shell .topbar:has(.mh-stop) .owner-menu {
+    flex: 1;
+    min-width: 0;
+  }
+  .app-shell .mobile-home .mh-notice {
+    color: #ffd2a2;
+    font-size: 13px;
+  }
+  .mh-brief {
+    padding: 3px 16px 9px;
+    border-radius: 20px;
+    background:
+      radial-gradient(ellipse at 100% 0%, #1d67678c, transparent 65%),
+      linear-gradient(115deg, #16283c, #101e30);
+    box-shadow: inset 0 1px 0 #b1fff326;
+  }
+  .mh-brief header h2 {
+    color: #9af4df;
+    font-size: clamp(14px, 3.8vw, 16px);
+  }
+  .mobile-home .mh-brief header button {
+    width: 44px;
+    margin-right: -10px;
+  }
+  .mobile-home .mh-brief header button:disabled {
+    opacity: 0.6;
+  }
+  .app-shell .mobile-home .mh-brief > div button {
+    width: 100%;
+    justify-content: space-between;
+    border-top: 1px solid var(--home-rule);
+    border-radius: 0;
+    padding: 9px 0;
+    color: var(--home-ink);
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  .mh-brief > div span {
+    min-width: 0;
+  }
+  .mh-brief small {
+    margin: 0 0 2px;
+    font-size: 12px;
+    color: #aed2d5;
+  }
+  .mh-brief svg,
+  .mh-pins svg {
+    color: var(--mint);
+  }
+  .mh-loading {
+    height: 56px;
+    color: transparent;
+    border-radius: 8px;
+    background: linear-gradient(100deg, #ffffff06, #ffffff18, #ffffff06) 0 0 / 220% 100%;
+  }
+  .mh-stats,
+  .mh-pins {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+    gap: 4px;
+    margin-block: 14px;
+  }
+  .mobile-home .mh-stats:empty {
+    display: none;
+  }
+  .mobile-home :is(.mh-stats, .mh-pins) :is(button,a) {
+    flex-direction: column;
+    text-align: center;
+    gap: 4px;
+    color: #c3d1e2;
+    font-size: 12px;
+    min-height: 52px;
+  }
+  .mobile-home .mh-stats b {
+    color: #fff;
+    font: 620 22px/1.15 var(--sans);
+    font-variant-numeric: tabular-nums;
+  }
+  .mobile-home .mh-stats .needs-review b {
+    color: #ffbdad;
+  }
+  .mh-stats button + button {
+    border-left: 1px solid var(--home-rule);
+    border-radius: 0;
+  }
+  .app-shell .mobile-home button.mh-primary {
+    width: 100%;
+    margin-top: 15px;
+    padding: 12px 8px;
+    background: linear-gradient(105deg, #86ead4, #5fd7d0);
+    color: #082427;
+    font-size: 16px;
+    font-weight: 650;
+    border-radius: 15px;
+  }
+  .mobile-home > section,
+  .mobile-home details,
+  .mobile-home > footer {
+    margin-top: 18px;
+  }
+  .mobile-home section header button {
+    font-size: 13px;
+  }
+  .app-shell .mobile-home :is(.mh-goal, .mh-row) {
+    width: 100%;
+    padding: 10px 0;
+    color: var(--home-ink);
+    border-bottom: 1px solid var(--home-rule);
+    border-radius: 0;
+    justify-content: space-between;
+    font-size: 15px;
+  }
+  .app-shell .mobile-home button.mh-goal {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .mh-goal strong {
+    font-weight: 600;
+  }
+  .mh-goal small {
+    margin: 0;
+  }
+  .mh-goal progress {
+    width: 100%;
+    height: 5px;
+    margin-top: 6px;
+    border: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    accent-color: var(--mint);
+    background: #243042;
+  }
+  .mh-goal progress::-webkit-progress-bar {
+    background: #243042;
+  }
+  .mh-goal progress::-webkit-progress-value {
+    background: var(--mint);
+    transition: width 0.32s ease-out;
+  }
+  .mh-row span {
+    min-width: 0;
+  }
+  .mh-pins {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 4px;
+    row-gap: 12px;
+  }
+  .mh-pins :is(button,a) svg {
+    box-sizing: content-box;
+    padding: 11px;
+    background: #172534;
+    border-radius: 15px;
+  }
+  .mobile-home summary {
+    color: var(--home-muted);
+    padding: 14px 0;
+    cursor: pointer;
+  }
+  .mobile-home details p::first-letter {
+    text-transform: uppercase;
+  }
+  .home-editor {
+    width: min(94vw, 460px);
+    max-height: 86dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: #111b2b;
+    color: white;
+    padding: 16px;
+    border: 1px solid #2d4357;
+    border-radius: 22px;
+    font: 15px var(--sans);
+    margin: auto;
+  }
+  .home-editor::backdrop {
+    background: #020814be;
+  }
+  .app-shell .mobile-home .home-editor button {
+    min-width: 44px;
+    flex-shrink: 0;
+  }
+  .home-editor button:disabled {
+    opacity: 0.4;
+  }
+  .home-editor label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    color: #e6effc;
+    font: 400 15px var(--sans);
+    text-transform: none;
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+    flex: 1;
+  }
+  .home-editor input {
+    flex-shrink: 0;
+  }
+  .home-editor input[type="checkbox"] {
+    width: 19px;
+    height: 19px;
+    accent-color: #73e8d2;
+  }
+  .home-editor .mh-name {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin-top: 12px;
+  }
+  .home-editor h3 {
+    font-size: 16px;
+    margin: 16px 0 6px;
+  }
+  .home-editor footer {
+    position: sticky;
+    bottom: -16px;
+    background: #111b2b;
+    padding-block: 6px;
+  }
+  .app-shell.home-shell:has(.mobile-home) .phone-dock button[aria-current] {
+    color: #87e8d2;
+  }
+  .app-shell.home-shell:has(.mobile-home) .phone-dock button:nth-child(3) svg {
+    background: #155954;
+    color: #94ffef;
+  }
+  .app-shell.home-shell:has(.mobile-home) .phone-dock {
+    background: #0b1421fa;
+  }
+  @media (max-width: 350px) {
+    .mh-tools span {
+      display: none;
+    }
+    .mobile-home .mh-summary {
+      flex-wrap: wrap;
+    }
+    .mobile-home .mh-summary .mh-stop {
+      max-width: 100%;
+      margin-left: auto;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .mobile-home,
+    .home-editor[open] {
+      animation: mh-enter 0.2s ease-out;
+    }
+    .mobile-home .mh-brief > div button,
+    .mh-stats b,
+    .mh-pins :is(button,a) {
+      animation: mh-enter 0.18s ease-out;
+    }
+    .mobile-home .mh-brief header button:disabled svg {
+      animation: mh-spin 0.9s linear infinite;
+    }
+    .mh-loading {
+      animation: mh-load 1.5s ease-in-out infinite;
+    }
+    @keyframes mh-enter {
+      from {
+        opacity: 0.75;
+        transform: translateY(5px);
+      }
+    }
+    @keyframes mh-spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    @keyframes mh-load {
+      to {
+        background-position: -220% 0;
+      }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .app-shell .mobile-home *,
+    .mh-goal progress::-webkit-progress-value {
+      transition: none;
+      transform: none;
+      animation: none;
+    }
+  }
+}
+
+.mh-pins a, .phone-sheet .phone-lab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-decoration: none;
+}

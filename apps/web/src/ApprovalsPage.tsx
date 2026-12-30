@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ApiClientError, type ApiClient } from "./api.js";
 
-export const ApprovalsPage = ({ apiClient }: { apiClient: ApiClient }) => {
+export const ApprovalsPage = ({ apiClient, selected }: { apiClient: ApiClient; selected?: string | null }) => {
   const queryClient = useQueryClient();
   const [recentApprovalId, setRecentApprovalId] = useState<string | null>(null);
   const [password, setPassword] = useState("");
@@ -18,6 +18,10 @@ export const ApprovalsPage = ({ apiClient }: { apiClient: ApiClient }) => {
     queryKey: ["approvals"],
     queryFn: () => apiClient.getApprovals(),
   });
+  useEffect(() => {
+    if (selected && approvals.data?.some(item => item.id === selected))
+      document.getElementById("approval-" + selected)?.focus();
+  }, [selected, approvals.data]);
   const business = useQuery({
     queryKey: ["business-operations"],
     queryFn: apiClient.getBusinessOperations,
@@ -90,7 +94,7 @@ export const ApprovalsPage = ({ apiClient }: { apiClient: ApiClient }) => {
           const needsRecentAuth =
             approval.approvalRequirement === "recent_authentication";
           return (
-            <article key={approval.id}>
+            <article key={approval.id} id={"approval-" + approval.id} tabIndex={-1}>
               <div className="registry-card-heading">
                 <div>
                   <span className={`trust-pill trust-${approval.status.toLowerCase()}`}>

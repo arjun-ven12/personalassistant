@@ -3,6 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "./api.js";
 
 describe("web API client", () => {
+  it("shares session CSRF issuance across simultaneous authenticated mutations", async () => {
+    let complete!: (response: Response) => void;
+    const issued = new Promise<Response>((resolve) => { complete = resolve; });
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/security/csrf")) return issued;
+      expect(new Headers(init?.headers).get("x-csrf-token")).toBe("x".repeat(48));
+      return Promise.resolve(new Response(JSON.stringify({ proof: "x".repeat(40) + "." + "x".repeat(86) }), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createApiClient("http://localhost:3001");
+    const first = client.issueLabHandoff("x".repeat(43));
+    const second = client.issueLabHandoff("y".repeat(43));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    complete(new Response(JSON.stringify({ token: "x".repeat(48), expiresAt: new Date(Date.now() + 60000).toISOString() }), { status: 200 }));
+    await Promise.all([first, second]); expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps campaign controls finite and submits start through authenticated CSRF transport", async () => {
     const campaignId = "40000000-0000-4000-8000-000000000004";
     const fetchMock = vi.fn()

@@ -29,7 +29,7 @@ const isAgentOperationsView = (value: string | null): value is AgentOperationsVi
 export const AgentsPage = ({ apiClient, tier = "OWNER" }: { apiClient: ApiClient; tier?: WorkspaceTier }) => {
   const queryClient = useQueryClient();
   const [workspaceView, setWorkspaceView] = useState<AgentOperationsView>(() => {
-    const view = new URLSearchParams(window.location.search).get("view");
+    const view = new URLSearchParams(window.location.hash.split("?")[1] ?? window.location.search).get("view");
     return isAgentOperationsView(view) && !workspaceLock(tier, "/agents", view) ? view : "agents";
   });
   const [directoryQuery, setDirectoryQuery] = useState("");
@@ -1132,7 +1132,12 @@ export const AgentsPage = ({ apiClient, tier = "OWNER" }: { apiClient: ApiClient
           )}
         </section>
 
-        <form className="policy-form agent-task-panel" onSubmit={submitTask}>
+        <form ref={form=>{
+          if (form && form.dataset.homeFocus !== "done" && new URLSearchParams(window.location.hash.split("?")[1] ?? window.location.search).get("assign")==="1") {
+            form.dataset.homeFocus="done";
+            form.scrollIntoView?.({block:"start"});
+          }
+        }} className="policy-form agent-task-panel" onSubmit={submitTask}>
           <h2>Task assignment</h2>
           {tier !== "OWNER" && <p>
             {modelConnections.data?.stopped ? "Emergency stop is active. Assignments are paused." :

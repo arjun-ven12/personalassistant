@@ -45,8 +45,10 @@ const elapsed = (startedAt: string, completedAt?: string | null) => {
 
 export const WorkflowsPage = ({ apiClient, privateWorkspace = true }: { apiClient: ApiClient; privateWorkspace?: boolean }) => {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<WorkflowTab>("overview");
+  const run = new URLSearchParams(window.location.hash.split("?")[1] ?? window.location.search).get("run");
+  const [tab, setTab] = useState<WorkflowTab>(run ? "active" : "overview");
   const [selectedRun, setSelectedRun] = useState<SelectedRun>(() => {
+    if (run) return {kind:"workflow",id:run};
     const id = new URLSearchParams(window.location.search).get("selected");
     return id ? { kind: "graph", id } : null;
   });

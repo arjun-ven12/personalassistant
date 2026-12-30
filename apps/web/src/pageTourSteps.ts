@@ -8,6 +8,7 @@ export type PageStep = {
 // from the guide when their tab, plan or permission is unavailable.
 export const pageTourSteps: Record<string, PageStep[]> = {
   "/": [
+    {target: ".phone-home header", title: "Active agents", copy: "See which agents are busy. Open Agents for the full team."},
     {target: ".workspace-recommendations button", title: "Your shortcuts", copy: "Start with a tool suggested from your roles and goals. You can change these in Settings."},
     {target: ".command-core-tag", title: "Athena Brain", copy: "Select a node in the globe to see its activity and supporting evidence in the adjacent panel."},
     {target: ".command-metric-grid > :nth-child(2)", title: "Mac connection", copy: "Check whether your Mac Agent is online. Open Devices to pair it before building a local project."},
@@ -18,6 +19,8 @@ export const pageTourSteps: Record<string, PageStep[]> = {
     {target: "#Voice-personality-tab", title: "Personality", copy: "Choose how Athena speaks and responds to you."},
   ],
   "/conversation": [
+    {target: ".phone-ask form", title: "Ask Athena", copy: "Type a message or tap the microphone to speak."},
+    {target: ".phone-ask select", title: "Conversation history", copy: "Select a conversation to see previous messages."},
     {target: "#Conversation-page-title", title: "Conversation history", copy: "Revisit earlier conversations, inspect individual turns and review saved moments."},
     {target: '[aria-label="Search conversation history"]', title: "Find a conversation", copy: "Search by topic or phrase. Select a result to inspect the conversation."},
     {target: '[aria-label="Filter conversation route"]', title: "Filter results", copy: "Choose a route to narrow the history to a particular kind of request."},

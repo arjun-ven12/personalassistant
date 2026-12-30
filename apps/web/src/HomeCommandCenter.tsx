@@ -246,7 +246,9 @@ const WorkflowStreams = () => {
   );
 };
 
-export const HomeCommandCenter = ({ apiClient, privateWorkspace = true }: { apiClient: ApiClient; privateWorkspace?: boolean }) => {
+export const HomeCommandCenter = ({ apiClient, privateWorkspace = true }: {
+  apiClient: ApiClient; privateWorkspace?: boolean;
+}) => {
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
   const voiceRuntime = usePersistentVoiceRuntime();

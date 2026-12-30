@@ -1,4 +1,5 @@
 import {
+  LabHandoffIssueSchema,
   AuthStateResponseSchema,
   AuthSuccessResponseSchema,
   GoogleOAuthStatusSchema,
@@ -12,6 +13,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
+import { issueLabHandoff, type LabHandoffBoundary } from "../identity/lab-handoff.js";
 import { ApiSecurityError } from "../identity/errors.js";
 import { clearSessionCookie } from "../identity/security.js";
 import { toAuthSession } from "../identity/service.js";
@@ -38,7 +40,40 @@ const setSessionCookie = (
   });
 };
 
-export const registerAuthRoutes = (app: FastifyInstance, context: ApiRouteContext) => {
+export const registerAuthRoutes = (
+  app: FastifyInstance,
+  context: ApiRouteContext,
+  labHandoffIssuer?: LabHandoffBoundary,
+) => {
+  if (labHandoffIssuer) {
+    const eligible = async (userId: string) =>
+      userId === labHandoffIssuer.founderId &&
+      await context.commercialBoundary?.accountKind(userId) === "PRIVATE_OWNER";
+
+    app.get("/api/auth/lab-handoff/availability", {
+      preHandler: [context.security.requireAuthentication],
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const { user } = context.security.getIdentity(request);
+      return { available: user.accountStatus === "ACTIVE" && await eligible(user.id) };
+    });
+
+    app.post("/api/auth/lab-handoff/issue", {
+      preHandler: [context.security.requireAuthentication, context.security.requireTrustedOrigin, context.security.requireCsrf],
+      config: { rateLimit: { max: 5, timeWindow: "5 minutes" } },
+      bodyLimit: 2_048,
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const identity = context.security.getIdentity(request);
+      if (!await eligible(identity.user.id)) {
+        return reply.code(403).send({ code: "LAB_HANDOFF_DENIED" });
+      }
+      const input = LabHandoffIssueSchema.parse(request.body);
+      return { proof: issueLabHandoff(labHandoffIssuer, identity, input.challenge) };
+    });
+  }
+
+
   app.post(
     "/api/auth/register",
     {

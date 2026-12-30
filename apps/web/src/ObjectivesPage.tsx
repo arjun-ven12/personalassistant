@@ -12,7 +12,8 @@ import {
   Target,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { usePhone } from "./phoneRoute.js";
 import { bestSourcedCompanyRecords, independentSourceHosts, requiredIndependentSources, type OnboardingProfile } from "@alexa-control/shared";
 import { ApiClientError, type ApiClient } from "./api.js";
 import { ObjectiveExperimentsPanel } from "./ObjectiveExperimentsPanel.js";
@@ -25,7 +26,7 @@ import {
 type Tab = "overview" | "active" | "drafts" | "completed";
 const key = () => `owner-${crypto.randomUUID()}`;
 
-export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiClient: ApiClient; privateWorkspace?: boolean }) => {
+export const ObjectivesPage = ({ apiClient, search, privateWorkspace = false }: { apiClient: ApiClient; search: string; privateWorkspace?: boolean }) => {
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["objectives"],
@@ -61,9 +62,12 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
     refetchInterval: 10_000,
   });
   const [tab, setTab] = useState<Tab>("overview");
-  const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(window.location.search).get("selected"));
-  const onboardingObjective = new URLSearchParams(window.location.search).get("onboarding") === "1" ? client.getQueryData<OnboardingProfile>(["commercial-onboarding"])?.preferences.firstObjective : undefined;
-  const [creating, setCreating] = useState(privateWorkspace && Boolean(onboardingObjective));
+  const phone = usePhone();
+  const detail = useRef<HTMLElement>(null);
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(search).get("selected"));
+  const onboardingObjective = new URLSearchParams(search).get("onboarding") === "1" ? client.getQueryData<OnboardingProfile>(["commercial-onboarding"])?.preferences.firstObjective : undefined;
+  const [creating, setCreating] = useState(privateWorkspace && (Boolean(onboardingObjective) || new URLSearchParams(search).get("create") === "1"));
   const [title, setTitle] = useState(onboardingObjective?.slice(0, 120) ?? "");
   const [outcome, setOutcome] = useState(onboardingObjective ?? "");
   const [metric, setMetric] = useState("");
@@ -108,6 +112,7 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
     onSuccess: (result) => {
       setQuestions(result.clarificationQuestions);
       if (result.objective) {
+        setTab("overview");
         setSelected(result.objective.id);
         setCreating(false);
         void refresh();
@@ -212,7 +217,17 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
         const attention = (item: typeof left) => (item.status === "BLOCKED" ? 5 : item.status === "AT_RISK" ? 4 : item.budgetStatus === "BUDGET_AT_RISK" ? 3 : item.deadlineStatus !== "ON_TRACK" ? 2 : 0);
         return attention(right) - attention(left);
       });
-  const current = data?.objectives.find((item) => item.id === selected) ?? filtered[0];
+  const pageSize = 5;
+  const pages = Math.ceil(filtered.length / pageSize);
+  const index = filtered.findIndex(item => item.id === selected);
+  const visiblePage = index >= 0 ? Math.floor(index / pageSize) : Math.min(page, Math.max(0, pages - 1));
+  const visible = filtered.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize);
+  const current = filtered[index] ?? visible[0];
+  const changePage = (next: number) => {
+    setPage(next);
+    setSelected(null);
+  };
+  const showDetail = phone && index >= 0;
   const goal = current ? goals.get(current.executiveGoalId) : undefined;
   const linkedIds = z.array(z.string().uuid()).max(100).catch([]).parse(goal?.linkedTaskIds);
   const projects =
@@ -276,7 +291,7 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
       <header className="objectives-header">
         <div>
           <span className="eyebrow">Outcome operations</span>
-          <h1>Objectives</h1>
+          <h1>{phone ? "Goals" : "Objectives"}</h1>
           {!privateWorkspace && <p>Reviewing saved results does not send them to ChatGPT.</p>}
           <p>
             Turn measurable outcomes into governed projects, workflows, and specialist
@@ -289,7 +304,7 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
       </header>
       <nav className="objectives-tabs" aria-label="Objective views">
         {(["overview", "active", "drafts", "completed"] as Tab[]).map((item) => (
-          <button aria-selected={tab === item} key={item} onClick={() => setTab(item)}>
+          <button aria-selected={tab === item} key={item} onClick={() => { setTab(item); changePage(0); }}>
             {item[0]?.toUpperCase()}
             {item.slice(1)}
           </button>
@@ -413,7 +428,7 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
       ) : null}
       {!creating ? (
         <section className="objectives-workspace">
-          <div className="objective-list">
+          <div className="objective-list" hidden={showDetail}>
             <div className="objective-list-heading">
               <h2>
                 {tab === "overview"
@@ -424,13 +439,19 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
               <span>{filtered.length}</span>
             </div>
             {filtered.length ? (
-              filtered.map((item) => {
+              visible.map((item) => {
                 const itemGoal = goals.get(item.executiveGoalId);
                 return (
                   <button
                     className={current?.id === item.id ? "selected" : ""}
                     key={item.id}
-                    onClick={() => setSelected(item.id)}
+                    onClick={() => {
+                      setSelected(item.id);
+                      if (phone) requestAnimationFrame(() => {
+                        detail.current?.focus({ preventScroll: true });
+                        detail.current?.scrollIntoView({ block: "start" });
+                      });
+                    }}
                   >
                     <span
                       className={`objective-state state-${item.status.toLowerCase()}`}
@@ -457,8 +478,14 @@ export const ObjectivesPage = ({ apiClient, privateWorkspace = false }: { apiCli
                 <p>Create a measurable objective to build a reviewable strategy.</p>
               </div>
             )}
+            {pages > 1 && <nav className="objective-pagination" aria-label="Objective pages">
+              <button disabled={visiblePage === 0} onClick={() => changePage(visiblePage - 1)}>Previous</button>
+              <span>{visiblePage + 1} of {pages}</span>
+              <button disabled={visiblePage + 1 >= pages} onClick={() => changePage(visiblePage + 1)}>Next</button>
+            </nav>}
           </div>
-          <article className="objective-detail">
+          <article className="objective-detail" tabIndex={-1} ref={detail} hidden={phone && !showDetail}>
+            {showDetail && <button onClick={() => changePage(visiblePage)}>Back to goals</button>}
             {current && goal ? (
               <>
                 <header>

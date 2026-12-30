@@ -53,7 +53,7 @@ export const VoicePage = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const manualMutation = useMutation({
     mutationFn: async (transcript: string) =>
-      runtime.submitTranscript(transcript, 0.99),
+      runtime.submitText(transcript),
     onSuccess: async () => {
       setManualTranscript("");
       await queryClient.invalidateQueries({ queryKey: ["voice-dashboard"] });

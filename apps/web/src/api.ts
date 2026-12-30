@@ -24,6 +24,8 @@ import {
   ApprovalResponseSchema,
   AuthStateResponseSchema,
   AuthSuccessResponseSchema,
+  LabHandoffIssueSchema,
+  LabHandoffAcceptSchema,
   CreatePairingIntentResponseSchema,
   CsrfTokenResponseSchema,
   DeviceListResponseSchema,
@@ -549,6 +551,7 @@ const jsonBody = (value: unknown, method = "POST"): RequestInit => ({
 
 export const createApiClient = (baseUrl: string) => {
   let csrfToken: string | undefined;
+  let csrfRequest: Promise<z.infer<typeof CsrfTokenResponseSchema>> | undefined;
   let activeCompanyId: string | undefined;
   const requestAndValidate = async <TSchema extends z.ZodType>(
     requestBaseUrl: string,
@@ -564,12 +567,13 @@ export const createApiClient = (baseUrl: string) => {
       !["/api/auth/login", "/api/auth/register", "/api/commercial/register"].includes(path) &&
       !csrfToken
     ) {
-      const csrf = await rawRequestAndValidate(
-        requestBaseUrl,
-        "/api/security/csrf",
-        CsrfTokenResponseSchema,
+      // Concurrent shell/Lab requests must share one issuance: the server keeps
+      // one session-bound token, so parallel issuances invalidate each other.
+      csrfRequest ??= rawRequestAndValidate(
+        requestBaseUrl, "/api/security/csrf", CsrfTokenResponseSchema,
       );
-      csrfToken = csrf.token;
+      try { csrfToken = (await csrfRequest).token; }
+      finally { csrfRequest = undefined; }
     }
     try {
       return await rawRequestAndValidate(requestBaseUrl, path, schema, {
@@ -628,6 +632,7 @@ export const createApiClient = (baseUrl: string) => {
         jsonBody(PreviewPlanChangeSchema.parse(change), "PATCH")),
     getModelConnections: () => requestAndValidate(baseUrl,"/api/model-connections", z.object({
       customer:z.boolean(),stopped:z.boolean(),signIn:z.boolean(),downloads:z.array(z.string()),local:z.array(z.string()),
+      chatgptConnectedElsewhere: z.boolean().default(false),
       connections:z.array(z.object({connectionId:z.string().uuid(),source:z.string(),models:z.array(z.string()),expiresAt:z.string()})),
       specialist:z.object({source:z.string(),model:z.string()}).nullable(),
       engineering:z.object({source:z.string(),model:z.string()}).nullable(),
@@ -898,6 +903,26 @@ export const createApiClient = (baseUrl: string) => {
     getAuthState: (): Promise<AuthStateResponse> =>
       requestAndValidate(baseUrl, "/api/auth/session", AuthStateResponseSchema),
     getCommercialSignupStatus: () => requestAndValidate(baseUrl,"/api/commercial/signup-status",CommercialSignupStatusSchema),
+    getLabAvailability: () =>
+      requestAndValidate(baseUrl, "/api/auth/lab-handoff/availability", z.object({ available: z.boolean() }).strict()),
+    beginLabHandoff: () =>
+      rawRequestAndValidate(baseUrl, "/api/auth/lab-handoff/start", LabHandoffIssueSchema, {
+        method: "POST",
+      }),
+    issueLabHandoff: (challenge: string) =>
+      requestAndValidate(
+        baseUrl,
+        "/api/auth/lab-handoff/issue",
+        LabHandoffAcceptSchema,
+        jsonBody(LabHandoffIssueSchema.parse({ challenge })),
+      ),
+    acceptLabHandoff: (proof: string) =>
+      rawRequestAndValidate(
+        baseUrl,
+        "/api/auth/lab-handoff/accept",
+        AuthSuccessResponseSchema,
+        jsonBody(LabHandoffAcceptSchema.parse({ proof })),
+      ),
     registerCustomer: (input: { email: string; displayName: string; password: string }) => { csrfToken = undefined; activeCompanyId = undefined; return requestAndValidate(baseUrl,"/api/commercial/register",AuthSuccessResponseSchema,jsonBody(input)); },
     register: (input: { email: string; displayName: string; password: string }) =>
       requestAndValidate(

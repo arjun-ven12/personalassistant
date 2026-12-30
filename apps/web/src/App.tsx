@@ -34,13 +34,17 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { PhoneNavigation, PhoneRuntimeControls } from "./PhoneNavigation.js";
+import { PhoneAsk } from "./PhoneAsk.js";
+import { readPhoneRoute, usePhone } from "./phoneRoute.js";
+import { LabHandoffIssuer, LabHandoffReceiver } from "./LabHandoff.js";
+import { PhoneNavigation } from "./PhoneNavigation.js";
 import { AuditPage } from "./AuditPage.js";
 import { ApplicationsPage } from "./ApplicationsPage.js";
 import { CapabilityStudioPage } from "./CapabilityStudioPage.js";
 import { ApprovalsPage } from "./ApprovalsPage.js";
 import { AuthPage } from "./AuthPage.js";
 import { DevicesPage } from "./DevicesPage.js";
+import { MobileEmergencyStop, MobileHome } from "./MobileHome.js";
 import { Dashboard } from "./Dashboard.js";
 import { SettingsPage } from "./SettingsPage.js";
 import { SecurityPage } from "./SecurityPage.js";
@@ -141,9 +145,13 @@ const navigationSections = [
   "Developer",
 ] as const;
 
-export const App = ({ apiClient }: { apiClient: ApiClient }) => {
+export const App = ({ apiClient, native = false, handoffIssuer, handoffAudience }: {
+  apiClient: ApiClient; native?: boolean; handoffIssuer?: string; handoffAudience?: string;
+}) => {
+  const phone = usePhone();
+  const mobile = native || phone;
   const queryClient = useQueryClient();
-  const [location, setLocation] = useState(() => ({
+  const [location, setLocation] = useState(() => native ? readPhoneRoute() : ({
     pathname: window.location.pathname,
     search: window.location.search,
   }));
@@ -156,13 +164,17 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
   );
   useEffect(() => {
     const handlePopState = () =>
-      setLocation({
+      setLocation(native ? readPhoneRoute() : {
         pathname: window.location.pathname,
         search: window.location.search,
       });
     window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
+    if (native) window.addEventListener("hashchange", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("hashchange", handlePopState);
+    };
+  }, [native]);
   useEffect(() => {
     const interval = window.setInterval(() => {
       setClock(
@@ -181,11 +193,19 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     retry: false,
   });
   const authenticated = Boolean(auth.data?.authenticated && auth.data.user);
+  const [signupPlan, setSignupPlan] = useState<"FREE" | "PRO">("FREE");
   const [registrationPending, setRegistrationPending] = useState(false);
   const [tourDismissed, setTourDismissed] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [homeHeader, setHomeHeader] = useState<HTMLDivElement | null>(null);
   const commercialStatus = useQuery({ queryKey: ["commercial-status"], queryFn: apiClient.getCommercialStatus, enabled: authenticated, retry: false });
   const privateWorkspace = authenticated && commercialStatus.data?.mode === "PRIVATE_WORKSPACE";
+  const labAccess = useQuery({
+    queryKey: ["lab-availability", auth.data?.user?.id],
+    queryFn: apiClient.getLabAvailability,
+    enabled: privateWorkspace && Boolean(handoffAudience),
+    retry: false,
+  });
   const onboarding = useQuery({ queryKey: ["commercial-onboarding"], queryFn: apiClient.getOnboarding, enabled: authenticated, retry: false });
   const companies = useQuery({
     queryKey: ["companies"],
@@ -208,7 +228,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     queryKey: ["spatial-command-space"],
     queryFn: apiClient.getSpatialCommandSpace,
     refetchInterval: 30_000,
-    enabled: privateWorkspace,
+    enabled: privateWorkspace && !mobile,
   });
   const setSpatialMode = useMutation({
     mutationFn: apiClient.setSpatialMode,
@@ -218,9 +238,23 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
   });
   const navigate = useCallback((path: string, replace = false) => {
     const next = new URL(path, window.location.origin);
-    window.history[replace ? "replaceState" : "pushState"]({}, "", next);
+    if (next.origin !== window.location.origin) return;
+    const target = native ? "#" + next.pathname + next.search : next;
+    window.history[replace ? "replaceState" : "pushState"]({}, "", target);
     setLocation({ pathname: next.pathname, search: next.search });
-  }, []);
+  }, [native]);
+  useEffect(() => {
+    if (!native) return;
+    const followLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
+      const link = event.target.closest("a[href]");
+      if (!(link instanceof HTMLAnchorElement) || link.target || link.download || link.origin !== window.location.origin) return;
+      event.preventDefault();
+      navigate(link.pathname + link.search);
+    };
+    document.addEventListener("click", followLink);
+    return () => document.removeEventListener("click", followLink);
+  }, [native, navigate]);
   const redirected = legacyRoute(location.pathname, location.search);
   const pathname = redirected
     ? new URL(redirected, window.location.origin).pathname
@@ -233,7 +267,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     queryKey: ["approvals", "pending-shortcut"],
     queryFn: () => apiClient.getApprovals("PENDING"),
     refetchInterval: 15_000,
-    enabled: privateWorkspace,
+    enabled: privateWorkspace || commercialStatus.data?.effectiveEntitlements?.features.includes("workspace") === true,
   });
 
   useEffect(() => {
@@ -243,18 +277,26 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
   if (auth.isPending) {
     return <main className="loading-screen">Checking secure session…</main>;
   }
-  if (auth.error instanceof ApiClientError && auth.error.status === 401) {
-    return <AuthPage apiClient={apiClient} onRegistered={() => { setRegistrationPending(true); setOnboardingOpen(true); }} />;
+  if (auth.isError && !(auth.error instanceof ApiClientError && auth.error.status === 401)) {
+    return <main className="loading-screen">Connection unavailable. <button onClick={() => void auth.refetch()}>Retry</button></main>;
   }
   if (!auth.data?.authenticated || !auth.data.user) {
-    return <AuthPage apiClient={apiClient} onRegistered={() => { setRegistrationPending(true); setOnboardingOpen(true); }} />;
+    return <AuthPage apiClient={apiClient}
+      handoff={handoffIssuer && <LabHandoffReceiver apiClient={apiClient} issuer={handoffIssuer} compact />}
+      onRegistered={(plan) => { setSignupPlan(plan); setRegistrationPending(true); setOnboardingOpen(true); }} />;
+  }
+
+  if (pathname === "/lab-sign-in" && handoffAudience) {
+    return <LabHandoffIssuer apiClient={apiClient} audience={handoffAudience} />;
   }
 
   const logout = async () => {
+    setSignupPlan("FREE");
     setOnboardingOpen(false);
     setRegistrationPending(false);
     setTourDismissed(false);
     await apiClient.logout();
+    if (native) navigate("/", true);
     queryClient.clear();
     await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
   };
@@ -269,8 +311,12 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
   }
   if (!privateWorkspace && !customer) return <main className="loading-screen">Access could not be verified.</main>;
   const tier: WorkspaceTier = customer && account ? account.plan : "OWNER";
-  const visiblePages = navigation.filter(page => !workspaceLock(tier, page.path));
+  const visiblePages = navigation.filter(page =>
+    !(mobile && ["/voice", "/spatial"].includes(page.path)) && !workspaceLock(tier, page.path));
   const locked = workspaceLock(tier, pathname, activeTab);
+  const labHref = privateWorkspace && handoffAudience && labAccess.isSuccess && labAccess.data.available
+    ? handoffAudience + "/mobile-lab.html" : undefined;
+  const inLab = pathname === "/lab" || pathname.startsWith("/lab/");
   const tourKey = "athena:tour:1:" + auth.data.user.id;
   const skipKey = tourKey + ":skip-all";
   const tourRoute = pathname === "/automation" && activeTab === "demonstrations"
@@ -296,7 +342,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
 
   const selectTab = (route: string, tab: string) => navigate(`${route}?tab=${tab}`);
   const spatialModeEnabled =
-    commandSpace.data?.preferences[0]?.spatialModeEnabled ?? false;
+    !mobile && Boolean(commandSpace.data?.preferences[0]?.spatialModeEnabled);
   const recordSpatialInteraction = (event: SpatialComponentEvent) => {
     void apiClient
       .recordSpatialInteractionMetric({
@@ -341,7 +387,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
     {
       id: "tasks",
       label: "Tasks & schedules",
-      content: <TasksPage apiClient={apiClient} />,
+      content: <TasksPage apiClient={apiClient} selected={new URLSearchParams(search).get("task")} />,
     },
     {
       id: "commands",
@@ -436,6 +482,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
       id: "overview",
       label: "Control Center",
       content: <EngineeringControlCenterPage apiClient={apiClient} privateWorkspace={privateWorkspace}
+        key={search} deliveryId={new URLSearchParams(search).get("delivery")}
         engineeringEnabled={commercialStatus.data.engineeringEnabled === true}
         canRead={privateWorkspace || commercialStatus.data.effectiveEntitlements?.features.includes("engineering") === true} />,
     },
@@ -481,9 +528,9 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
 
   return (
     <SpatialFrameworkProvider onInteraction={recordSpatialInteraction}>
-      <PersistentSpatialRuntimeProvider apiClient={apiClient} onNavigate={navigate}>
-        <PersistentVoiceRuntimeProvider apiClient={apiClient} onNavigate={navigate} companyId={companies.data?.currentCompany.id}>
-          {(onboardingOpen || (customer && !registrationPending && onboarding.data && !onboarding.data.preferences.completed)) && onboarding.data && <Onboarding apiClient={apiClient} profile={onboarding.data} onClose={() => { setRegistrationPending(true); setOnboardingOpen(false); }} canPrepareObjective={privateWorkspace} onEnter={() => { setOnboardingOpen(false); if(customer) { setRegistrationPending(false); return navigate("/"); } navigate("/objectives?onboarding=1"); }} />}
+      <PersistentSpatialRuntimeProvider mobile={mobile} apiClient={apiClient} onNavigate={navigate}>
+        <PersistentVoiceRuntimeProvider mobile={mobile} pathname={pathname} apiClient={apiClient} onNavigate={navigate} companyId={companies.data?.currentCompany.id}>
+          {(onboardingOpen || (customer && !registrationPending && onboarding.data && !onboarding.data.preferences.completed)) && onboarding.data && <Onboarding preferredPlan={signupPlan} apiClient={apiClient} profile={onboarding.data} onClose={() => { setRegistrationPending(true); setOnboardingOpen(false); }} canPrepareObjective={privateWorkspace} onEnter={() => { setOnboardingOpen(false); setSignupPlan("FREE"); if(customer) { setRegistrationPending(false); return navigate("/"); } navigate("/objectives?onboarding=1"); }} />}
           {spatialModeEnabled ? (
             <SpatialCommandSpace
               apiClient={apiClient}
@@ -508,7 +555,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     </span>
                     <div>
                       <p className="product-kicker">AI command operating system</p>
-                      <span className="product-name">Athena Control</span>
+                      <span className="product-name">{phone ? "Athena" : "Athena Control"}</span>
                     </div>
                   </div>
                   <div className="command-palette" role="search">
@@ -521,12 +568,12 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     />
                     <kbd>⌘K</kbd>
                   </div>
-                  {privateWorkspace && <PhoneRuntimeControls key={pathname} />}
+
                   <div className="owner-menu">
                     {customer && <button type="button" className="workspace-plan" aria-label={`Athena ${tier} plan settings`}
                       onClick={() => navigate("/settings")}>{tier}</button>}
                     {onboarding.data && <button type="button" className="text-button" onClick={() => setOnboardingOpen(true)}>{onboarding.data.preferences.completed ? "Personalise" : "Set up Athena"}</button>}
-                    {privateWorkspace && <label className="company-switcher">
+                    {(privateWorkspace || tier === "BUSINESS") && (!phone || pathname !== "/" || (companies.data?.companies.filter(item => item.status === "ACTIVE").length ?? 0) > 1) && <label className="company-switcher">
                       <span>Company</span>
                       <select
                         aria-label="Active company"
@@ -564,7 +611,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       <Gauge size={14} />
                       {clock}
                     </span>
-                    {privateWorkspace ? (
+                    {!mobile && privateWorkspace ? (
                     <button
                       className="text-button spatial-mode-button"
                       disabled={setSpatialMode.isPending}
@@ -575,7 +622,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     >
                       <Sparkles size={14} /> Spatial Mode
                     </button>
-                    ) : tier === "FREE" ? <span title="Spatial mode requires Athena Pro and an authorised device.">Spatial · Pro</span> : null}
+                    ) : !mobile && tier === "FREE" ? <span title="Spatial mode requires Athena Pro and an authorised device.">Spatial · Pro</span> : null}
                     <button
                       className="text-button"
                       onClick={() => void logout()}
@@ -585,6 +632,9 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     </button>
                     <UserCircle size={18} aria-label={auth.data.user.email} />
                   </div>
+                  {phone && pathname === "/" && <div className="mh-header" ref={setHomeHeader}/>}
+                  {phone && privateWorkspace && ["/objectives","/agents","/workflows","/engineering","/automation"].includes(pathname) &&
+                    <MobileEmergencyStop apiClient={apiClient}/>}
                 </header>
 
                 <aside className="sidebar" aria-label="Primary navigation">
@@ -633,12 +683,12 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                 </aside>
 
                 <main className="content">
-                  <PhoneNavigation pages={visiblePages} pathname={pathname} navigate={navigate}
+                  <PhoneNavigation labHref={labHref} pages={visiblePages} pathname={pathname} navigate={navigate}
                     tabs={{ "/voice": voiceTabs, "/memory": memoryTabs, "/automation": automationTabs,
                       "/applications": applicationTabs, "/workspace": workspaceTabs, "/ai": aiTabs,
                       "/security": securityTabs, "/engineering": engineeringTabs }}
                     pending={pendingApprovals.isError ? undefined : pendingApprovals.data?.length}
-                    logout={logout} showSpatial={privateWorkspace} spatialBusy={setSpatialMode.isPending}
+                    logout={logout} showSpatial={false} spatialBusy={setSpatialMode.isPending}
                     spatial={() => setSpatialMode.mutate({ enabled: true, source: "dashboard" })} />
                   {customer && onboarding.data?.preferences.completed && !onboardingOpen && !locked &&
                     localStorage.getItem(skipKey) !== "done" &&
@@ -647,12 +697,20 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     : pageTourSteps[tourRoute] && <PageTour key={pageTourKey} path={tourRoute} storageKey={pageTourKey} skip={skipTours}
                       canPair={commercialStatus.data.engineeringEnabled === true}
                       canDraft={commercialStatus.data.effectiveEntitlements?.features.includes("marketing") === true}/>)}
+                  {labHref && (!phone || inLab)
+                    ? <a href={labHref}>Open Athena Lab</a>
+                    : inLab && <p role="status">Lab access unavailable.</p>}
                   {locked ? <p>Available with Athena {locked}.</p> : <>
                   {pathname === "/" ? <>
-                    {onboarding.data?.preferences.completed && <section className="workspace-recommendations" aria-label="Recommended workspace shortcuts"><span>Recommended for you</span>{onboarding.data.recommendations.map(item => <button key={item.route} type="button" className="text-button" onClick={() => navigate(item.route)}>{item.label}</button>)}</section>}
-                    <Dashboard privateWorkspace={privateWorkspace} apiClient={apiClient} />
+                    {!phone && onboarding.data?.preferences.completed && <section className="workspace-recommendations" aria-label="Recommended workspace shortcuts"><span>Recommended for you</span>{onboarding.data.recommendations.map(item => <button key={item.route} type="button" className="text-button" onClick={() => navigate(item.route)}>{item.label}</button>)}</section>}
+                    {phone ? <MobileHome key={auth.data.user.id + ":" + companies.data?.currentCompany.id}
+                      apiClient={apiClient} navigate={navigate} name={auth.data.user.displayName}
+                      company={companies.data?.currentCompany.name ?? ""} profile={onboarding.data}
+                      personalise={() => setOnboardingOpen(true)} status={commercialStatus.data}
+                      labHref={labHref} approvals={pendingApprovals} header={homeHeader}
+                      /> : <Dashboard privateWorkspace={privateWorkspace} apiClient={apiClient} navigate={navigate} />}
                   </> : null}
-                  {(["/conversation","/automation","/engineering","/agents","/objectives"].includes(pathname)) && <ComputeShortcut key={pathname} apiClient={apiClient} scope={({"/conversation":"conversation","/automation":"schedule","/engineering":"engineering","/agents":"workforce","/objectives":"workspace"} as Record<string,string>)[pathname]!}/>}
+                  {!(phone && pathname === "/conversation" && (!search || search.startsWith("?thread="))) && (["/conversation","/automation","/engineering","/agents","/objectives"].includes(pathname)) && <ComputeShortcut key={pathname} apiClient={apiClient} scope={({"/conversation":"conversation","/automation":"schedule","/engineering":"engineering","/agents":"workforce","/objectives":"workspace"} as Record<string,string>)[pathname]!}/>}
                   {pathname === "/devices" ? (
                     <DevicesPage apiClient={apiClient} privateWorkspace={privateWorkspace}
                       engineeringEnabled={commercialStatus.data.engineeringEnabled === true}
@@ -689,7 +747,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       title="Voice"
                     />
                   ) : null}
-                  {pathname === "/conversation" ? (
+                  {pathname === "/conversation" && phone && (!search || search.startsWith("?thread=")) ? <PhoneAsk key={search} apiClient={apiClient} /> : pathname === "/conversation" ? (
                     <OperationalPage
                       description="Review current and recent conversations, feedback, and saved moments."
                       title="Conversation"
@@ -715,20 +773,21 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       title="Automation"
                     />
                   ) : null}
-                  {pathname === "/agents" ? <AgentsPage apiClient={apiClient} tier={tier} key={tier} /> : null}
+                  {pathname === "/agents" ? <AgentsPage apiClient={apiClient} tier={tier} key={tier + search} /> : null}
                   {pathname === "/workflows" ? (
                     <OperationalPage
                       description="Coordinate and monitor multi-step autonomous work."
                       title="Workflows"
                     >
-                      <WorkflowsPage privateWorkspace={privateWorkspace} apiClient={apiClient} key={companies.data?.currentCompany.id} />
+                      <WorkflowsPage privateWorkspace={privateWorkspace} apiClient={apiClient} key={companies.data?.currentCompany.id + search} />
                     </OperationalPage>
                   ) : null}
                   {pathname === "/objectives" ? (
-                    <ObjectivesPage privateWorkspace={privateWorkspace} key={new URLSearchParams(search).has("onboarding") ? "onboarding-objectives" : "objectives"} apiClient={apiClient} />
+                    <ObjectivesPage search={search} privateWorkspace={privateWorkspace} key={search} apiClient={apiClient} />
                   ) : null}
                   {pathname === "/marketing" ? (
                     <MarketingCampaignsPage apiClient={apiClient} privateWorkspace={privateWorkspace}
+                      key={search} campaignId={new URLSearchParams(search).get("campaign")}
                       canDraft={privateWorkspace || commercialStatus.data.effectiveEntitlements?.features.includes("marketing") === true} />
                   ) : null}
                   {pathname === "/skills" ? (
@@ -767,6 +826,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                     />
                   ) : null}
                   {pathname === "/settings" && <SettingsPage apiClient={apiClient} email={auth.data.user.email}
+                    showCompute={new URLSearchParams(search).get("section") === "compute"}
                     onReplay={customer && onboarding.data?.preferences.completed ? replayTour : undefined}
                     onPersonalise={() => setOnboardingOpen(true)} />}
                   {pathname === "/security" ? (
@@ -783,7 +843,7 @@ export const App = ({ apiClient }: { apiClient: ApiClient }) => {
                       description="Review decisions waiting for your approval and recent outcomes."
                       title="Approvals"
                     >
-                      <ApprovalsPage apiClient={apiClient} />
+                      <ApprovalsPage apiClient={apiClient} selected={new URLSearchParams(search).get("request")} />
                     </OperationalPage>
                   ) : null}
                   {pathname === "/engineering" ? (

@@ -68,6 +68,7 @@ import {
 } from "./cloud-engineering/github-store.js";
 import { RegisteredEngineeringPlacementResolver } from "./cloud-engineering/placement.js";
 import { createGitHubGatewayAdapter } from "./cloud-engineering/gateway-adapter.js";
+import type { LabHandoffBoundary } from "./identity/lab-handoff.js";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
@@ -548,6 +549,7 @@ export const LOG_REDACTION_PATHS = [
 ] as const;
 
 export interface BuildApiOptions {
+  labHandoffIssuer?: LabHandoffBoundary;
   corsOrigin: string;
   privateNetworkRequired: boolean;
   logger?: FastifyServerOptions["logger"];
@@ -665,6 +667,7 @@ export interface BuildApiOptions {
   computeLocalPreviewOnly?: boolean;
   customerEngineeringHome?: string;
   commercialPreviewPro?: boolean;
+  commercialNoChargePro?: boolean;
   commercialSignupEnabled?: boolean;
   commercialAdminOwnerId?: string;
   paddleSandbox?: { apiKey: string; signingSecret: string; checkoutOrigin: string };
@@ -691,6 +694,7 @@ export interface BuildApiOptions {
 }
 
 export const buildApi = async ({
+  labHandoffIssuer,
   corsOrigin,
   privateNetworkRequired,
   logger = true,
@@ -831,6 +835,7 @@ export const buildApi = async ({
   computeLocalPreviewOnly = false,
   customerEngineeringHome,
   commercialPreviewPro = false,
+  commercialNoChargePro = false,
   commercialSignupEnabled = false,
   commercialAdminOwnerId,
   paddleSandbox,
@@ -3675,10 +3680,13 @@ export const buildApi = async ({
     context.documentGenerate = documentService.generate.bind(documentService);
   }
   registerDocumentRoutes(app, context, documentService);
-  registerAuthRoutes(app, context);
+  if (labHandoffIssuer && (nodeEnvironment !== "production" ||
+      !sessionCookieName.startsWith("__Host-") || corsOrigin !== labHandoffIssuer.issuer))
+    throw new Error("LAB_HANDOFF_ISSUER_CONFIGURATION_DENIED");
+  registerAuthRoutes(app, context, labHandoffIssuer);
   if (database && commercialBoundary) registerCompute(app,context,database,nodeEnvironment==="test" || (nodeEnvironment==="development" && commercialPreviewPro), localCustomerAI);
   if (database && commercialBoundary) registerModelConnections(app, context, modelConnections, localCustomerAI, computeLocalPreviewOnly);
-  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox, commercialSignupEnabled, commercialPreviewPro && (nodeEnvironment === "development" || nodeEnvironment === "test"), computeLocalPreviewOnly);
+  registerCommercialRoutes(app, context, database, nodeEnvironment === "production", commercialAdminOwnerId, paddleSandbox, commercialSignupEnabled, commercialPreviewPro && (nodeEnvironment === "development" || nodeEnvironment === "test"), computeLocalPreviewOnly, commercialNoChargePro);
   registerCompanyRoutes(app, context);
   registerCompanyDataRoutes(app, context);
   registerPortfolioRoutes(app, context);

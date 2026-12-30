@@ -14,6 +14,8 @@ RUN pnpm install --frozen-lockfile --filter @alexa-control/web...
 COPY apps/web apps/web
 COPY packages/config packages/config
 COPY packages/shared packages/shared
+ARG VITE_LAB_HANDOFF_ROLE
+ARG VITE_LAB_HANDOFF_PEER_ORIGIN
 RUN pnpm --filter @alexa-control/web build
 
 FROM caddy:2.8-alpine

@@ -1,12 +1,12 @@
 import {
-  ArrowUpRight,
   AudioLines,
   Hand,
   Mic,
   ChevronRight,
   Grid2X2,
   House,
-  Inbox,
+  CheckCircle2,
+  FlaskConical,
   LogOut,
   Search,
   Sparkles,
@@ -53,11 +53,12 @@ export function PhoneRuntimeControls() {
 const dock = [
   ["/", "Home", House],
   ["/objectives", "Goals", Target],
-  ["/voice", "Ask", AudioLines],
-  ["/approvals", "Inbox", Inbox],
+  ["/conversation", "Ask", AudioLines],
+  ["/approvals", "Approvals", CheckCircle2],
 ] as const;
 
 export function PhoneNavigation({
+  labHref,
   pages,
   tabs,
   pathname,
@@ -68,6 +69,7 @@ export function PhoneNavigation({
   showSpatial = true,
   spatialBusy,
 }: {
+  labHref: string | undefined;
   pages: { path: string; label: string; icon: LucideIcon; section: string }[];
   tabs: Record<string, { id: string; label: string }[]>;
   pathname: string;
@@ -80,6 +82,7 @@ export function PhoneNavigation({
 }) {
   const sheet = useRef<HTMLDialogElement>(null);
   const [term, setTerm] = useState("");
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const query = term.trim().toLowerCase();
   const results = pages.flatMap(({ path, label, icon, section }) => {
     const matches = [
@@ -90,7 +93,7 @@ export function PhoneNavigation({
       path === "/companies" ? "business" : "",
       path === "/objectives" ? "goals" : "",
       path === "/approvals" ? "inbox" : "",
-      path === "/voice" ? "ask" : "",
+      path === "/conversation" ? "ask" : "",
       path === "/agents" ? "workforce" : "",
     ];
     return [
@@ -110,7 +113,7 @@ export function PhoneNavigation({
     ];
   });
   useEffect(() => {
-    const mobile = window.matchMedia("(max-width: 800px)");
+    const mobile = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-height: 500px)");
     const close = () => sheet.current?.close();
     mobile.addEventListener("change", close);
     close();
@@ -122,40 +125,11 @@ export function PhoneNavigation({
     navigate(path);
     document.querySelector(".app-shell > .content")?.scrollTo(0, 0);
   }
+  const showLab =
+    labHref &&
+    (!query || "athena lab machine learning quantum computing".includes(query));
   return (
     <>
-      {pathname === "/" && (
-        <section className="phone-overview" aria-label="Quick access">
-          <button className="phone-brief" onClick={() => visit("/approvals")}>
-            <span>Review inbox</span>
-            <strong>
-              {pending === undefined
-                ? "View approvals"
-                : pending === 0
-                  ? "All caught up"
-                  : pending + (pending === 1 ? " approval" : " approvals")}
-            </strong>
-            <ArrowUpRight size={21} />
-          </button>
-          <div>
-            {["/companies", "/marketing", "/agents", "/engineering"].map((path) => {
-              const page = pages.find((p) => p.path === path);
-              return (
-                page && (
-                  <button key={path} onClick={() => visit(path)}>
-                    <page.icon size={21} />
-                    {path === "/marketing"
-                      ? "Campaigns"
-                      : path === "/engineering"
-                        ? "Build"
-                        : page.label}
-                  </button>
-                )
-              );
-            })}
-          </div>
-        </section>
-      )}
       <nav className="phone-dock" aria-label="Phone navigation">
         {dock.map(([path, label, Icon]) => (
           <button
@@ -202,6 +176,15 @@ export function PhoneNavigation({
           />
         </label>
         <div key={term} className="phone-results">
+          {showLab && (
+            <a className="phone-lab" href={labHref}>
+              <FlaskConical size={26} />
+              <span>
+                Athena Lab<small>Machine learning & quantum computing</small>
+              </span>
+              <ChevronRight size={20} />
+            </a>
+          )}
           {results.map(({ path, section, icon: Icon, label }, index) => (
             <div key={path}>
               {results[index - 1]?.section !== section && <h3>{section}</h3>}
@@ -212,21 +195,24 @@ export function PhoneNavigation({
               </button>
             </div>
           ))}
-          {!results.length && <p>No matching tools</p>}
+          {!results.length && !showLab && <p>No matching tools</p>}
           {!query && (
             <>
               <h3>Controls</h3>
-              {showSpatial && <button
-                disabled={spatialBusy}
-                onClick={() => {
-                  sheet.current?.close();
-                  spatial();
-                }}
-              >
-                <Sparkles size={19} />
-                Spatial mode
-              </button>}
-              <button onClick={() => void logout()}>
+              {showSpatial && (
+                <button
+                  disabled={spatialBusy}
+                  onClick={() => {
+                    sheet.current?.close();
+                    spatial();
+                  }}
+                >
+                  <Sparkles size={19} />
+                  Spatial mode
+                </button>
+              )}
+              {logoutFailed && <p role="alert">Sign-out could not be confirmed. Retry when connected.</p>}
+              <button onClick={() => void logout().catch(() => setLogoutFailed(true))}>
                 <LogOut size={19} />
                 Log out
               </button>

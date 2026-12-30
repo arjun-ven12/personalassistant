@@ -1,5 +1,5 @@
 import { checkWorkspaceLimit } from "./workspace-limits.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CreatePairingIntentResponseSchema,
   initialOnboardingPreferences,
@@ -192,6 +192,51 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       }
       const token = (await app.inject({url:"/api/security/csrf", headers:{cookie}})).json<{token:string}>().token;
       const headers = {cookie, origin, "x-csrf-token": token};
+      const proRequest = {
+        requestId: crypto.randomUUID(),
+        organisation: "Athena Pro",
+        contactEmail: payload.email,
+        interest: "Implementation support",
+        description: "Please review my request to upgrade from Athena Free to Pro.",
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const receipt = await app.inject({
+          method: "POST", url: "/api/commercial/business-enquiries", headers, payload: proRequest,
+        });
+        expect(receipt.statusCode).toBe(200);
+      }
+      const afterRequest = await app.inject({ url: "/api/commercial/status", headers });
+      expect(afterRequest.json<{ account: { plan: string } }>().account.plan).toBe("FREE");
+      const provider = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+        if (url !== "https://api.openai.com/v1/models") throw new Error("Unexpected provider");
+        return Promise.resolve(Response.json({ data: [{ id: "gpt-example" }] }));
+      });
+      try {
+        const connect = () => app.inject({
+          method: "POST", url: "/api/model-connections", headers,
+          payload: { action: "connect", source: "openai", credential: crypto.randomUUID() },
+        });
+        const initialLink = await connect();
+        expect(initialLink.statusCode).toBe(409);
+        expect(provider).not.toHaveBeenCalled();
+        const challenge = await app.inject({
+          method: "POST", url: "/api/security/recent-auth/challenge", headers,
+          payload: { purpose: "modify_security_settings" },
+        });
+        expect(challenge.statusCode).toBe(200);
+        const { challengeId, challengeToken } = challenge.json<{challengeId: string; challengeToken: string}>();
+        const verified = await app.inject({
+          method: "POST", url: "/api/security/recent-auth/verify-password", headers,
+          payload: { challengeId, challengeToken, password: payload.password },
+        });
+        expect(verified.statusCode).toBe(200);
+        const linked = await connect();
+        expect(linked.statusCode).toBe(200);
+        const result = await app.inject({ url: "/api/model-connections", headers });
+        expect(result.json<{connections: unknown}>().connections).toMatchObject([{ source: "openai", models: ["gpt-example"] }]);
+      } finally {
+        provider.mockRestore();
+      }
       const draft = await app.inject({method:"POST", url:"/api/marketing-campaigns", headers, payload:{
         idempotencyKey: crypto.randomUUID(), title:"Launch", productOrCompany:"Planner",
         objectiveType:"MARKET_RESEARCH", channels:["WEB"], modelBudgetCredits:20,
@@ -365,10 +410,32 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
     await expect(plans.save(input)).rejects.toThrow();
     expect(await plans.list()).toHaveLength(2);
   });
+  it("initialises only a blank catalogue and never overwrites operator settings", async () => {
+    await database.transaction("commercial-no-charge-catalogue", async () => {
+      const plans = new CommercialPlanStore(database);
+      const original = await plans.list();
+      expect(original.length).toBeGreaterThan(0);
+      await plans.initialiseNoChargeCatalogue();
+      expect(await plans.list()).toEqual(original);
+      // A disposable schema with no catalogue mirrors the hosted installation.
+      await database.pool.query("CREATE TEMP TABLE commercial_plan_configurations (LIKE public.commercial_plan_configurations INCLUDING ALL) ON COMMIT DROP");
+      await plans.initialiseNoChargeCatalogue();
+      const installed = await plans.list();
+      expect(installed.map(plan => plan.plan)).toEqual(["FREE", "PRO"]);
+      for (const plan of installed) {
+        expect(plan).toMatchObject({
+          enabled: true, version: 1, monthlyPriceId: null, annualPriceId: null,
+          usagePriceId: null, entitlements: { models: [], integrations: [], limits: { monthlyUnits: 0 } },
+        });
+      }
+      await plans.initialiseNoChargeCatalogue();
+      expect(await plans.list()).toEqual(installed);
+    });
+  });
   it("binds Free and Pro selection to the authenticated customer", async () => {
     const origin = "http://localhost:5173";
     const app = await buildApi({ corsOrigin: origin, privateNetworkRequired: false,
-      nodeEnvironment: "test", logger: false, database, commercialPreviewPro: true,
+      nodeEnvironment: "test", logger: false, database, commercialNoChargePro: true,
       identityStore: new PostgresIdentityStore(database.pool), commercialSignupEnabled: true });
     try {
       await new CommercialPlanStore(database).save({
@@ -387,6 +454,19 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       const free = await register("Student");
       const pro = await register("Developer");
       const status = async (headers: typeof free) => (await app.inject({url:"/api/commercial/status",headers})).json<{account:{plan:string}}>().account.plan;
+      const off = await buildApi({
+        corsOrigin: origin, privateNetworkRequired: false, nodeEnvironment: "test",
+        logger: false, database, identityStore: new PostgresIdentityStore(database.pool),
+      });
+      try {
+        expect((await off.inject({ url: "/api/commercial/status", headers: free })).json<{previewPro: boolean}>().previewPro).toBe(false);
+        const denied = await off.inject({
+          method: "PATCH", url: "/api/commercial/preview-plan", headers: free,
+          payload: { current: "FREE", target: "PRO" },
+        });
+        expect(denied.statusCode).toBe(403);
+      } finally { await off.close(); }
+      expect((await app.inject({ url: "/api/commercial/status", headers: free })).json<{previewPro: boolean}>().previewPro).toBe(true);
       const preferences = {...initialOnboardingPreferences, stage:7, completed:true, customRole:"Engineer",
         customObjective:"Plan releases",experience:"comfortable",firstObjective:"Review project milestones"};
       const change = (selectedPlan:string,version:number) => app.inject({method:"PATCH",url:"/api/commercial/onboarding",
@@ -396,6 +476,16 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       expect(await status(free)).toBe("FREE");
       expect(await status(pro)).toBe("PRO");
       for (const [plan, headers] of [["FREE", free], ["PRO", pro]] as const) {
+        const availability = await app.inject({
+          url: "/api/auth/lab-handoff/availability", headers,
+        });
+        expect([403, 404]).toContain(availability.statusCode);
+        const issue = await app.inject({
+          method: "POST", url: "/api/auth/lab-handoff/issue", headers,
+          payload: { challenge: "a".repeat(43) },
+        });
+        expect([403, 404]).toContain(issue.statusCode);
+        expect(issue.json()).not.toHaveProperty("proof");
         const draft = await app.inject({method:"POST", url:"/api/marketing-campaigns", headers, payload:{
           idempotencyKey: crypto.randomUUID(), title: plan + " campaign", productOrCompany:"Planner",
           objectiveType:"MARKET_RESEARCH", channels:["WEB"], modelBudgetCredits:20,
@@ -456,6 +546,23 @@ describe.skipIf(!url)("commercial PostgreSQL authority", () => {
       expect((await change("FREE",1)).statusCode).toBe(200);
       expect(await status(pro)).toBe("FREE");
       expect((await app.inject({url:"/api/spatial",headers:pro})).statusCode).toBe(403);
+
+      const store = new CommercialPlanStore(database);
+      const proPlan = (await store.list()).find(item => item.plan === "PRO")!;
+      const priced = await store.save({ ...proPlan, monthlyPriceId: "pri_" + "a".repeat(26) });
+      expect((await switchPlan({current:"FREE", target:"PRO"})).statusCode).toBe(403);
+      expect(await status(pro)).toBe("FREE");
+      const disabledPlan = await store.save({ ...priced, monthlyPriceId: null, enabled: false });
+      expect((await switchPlan({current:"FREE", target:"PRO"})).statusCode).toBe(403);
+      await store.save({ ...disabledPlan, enabled: true });
+      const account = (await app.inject({url:"/api/commercial/status",headers:pro})).json<{account:{ownerId:string}}>().account;
+      await database.pool.query(
+        "INSERT INTO commercial_paddle_bindings(owner_id, customer_id) VALUES($1,$2)",
+        [account.ownerId, "ctm_" + "q".repeat(26)],
+      );
+      expect((await switchPlan({current:"FREE", target:"PRO"})).statusCode).toBe(403);
+      expect(await status(pro)).toBe("FREE");
+      expect(await status(free)).toBe("FREE");
 
     } finally { await app.close(); }
   });

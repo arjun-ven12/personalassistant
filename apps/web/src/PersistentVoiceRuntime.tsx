@@ -127,12 +127,13 @@ export interface PersistentVoiceRuntimeValue {
   runtimeError: string | null;
   active: boolean;
   paused: boolean;
-  start: (takeOverCapture?: boolean) => Promise<void>;
+  start: (takeOverCapture?: boolean, voiceSessionId?: string) => Promise<void>;
   pause: () => void;
   resume: () => Promise<void>;
   stop: () => void;
   interrupt: (phrase: string) => Promise<void>;
   stopSpeaking: () => void;
+  submitText: (transcript: string, voiceSessionId?: string) => Promise<void>;
   submitTranscript: (transcript: string, confidence?: number) => Promise<void>;
   speak: (text: string) => void;
   setPanelState: (updater: (current: PanelState) => PanelState) => void;
@@ -163,13 +164,14 @@ const PersistentVoiceRuntimeContext = createContext<PersistentVoiceRuntimeValue 
   null,
 );
 
-const speechRecognitionConstructor = (): BrowserSpeechRecognitionConstructor | null => {
-  const candidate = window as unknown as {
-    SpeechRecognition?: BrowserSpeechRecognitionConstructor;
-    webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor;
-  };
-  return candidate.SpeechRecognition ?? candidate.webkitSpeechRecognition ?? null;
+const speechProviders = window as unknown as {
+  athenaOnDeviceRecognition?: BrowserSpeechRecognitionConstructor;
+  SpeechRecognition?: BrowserSpeechRecognitionConstructor;
+  webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor;
 };
+const speechRecognitionConstructor = (): BrowserSpeechRecognitionConstructor | null =>
+  speechProviders.athenaOnDeviceRecognition ?? speechProviders.SpeechRecognition ??
+  speechProviders.webkitSpeechRecognition ?? null;
 
 const clampPanelState = (state: PanelState): PanelState => ({
   ...state,
@@ -251,11 +253,15 @@ export const PersistentVoiceRuntimeProvider = ({
   apiClient,
   onNavigate,
   companyId,
+  pathname,
+  mobile = false,
   children,
 }: {
   apiClient: ApiClient;
   onNavigate: (path: string) => void;
   companyId: string | undefined;
+  pathname: string;
+  mobile?: boolean;
   children: ReactNode;
 }) => {
   const streamRef = useRef<MediaStream | null>(null);
@@ -383,6 +389,7 @@ export const PersistentVoiceRuntimeProvider = ({
     async (transcript: string, confidence = 0.75) => {
       const trimmed = transcript.trim();
       if (!trimmed) return;
+      const reply = recognitionRef.current ? speak : () => {};
       const started = performance.now();
       setRuntimeError(null);
       if (isGeneratePdfUtterance(trimmed)) {
@@ -410,12 +417,12 @@ export const PersistentVoiceRuntimeProvider = ({
           message = error instanceof Error ? error.message : "The PDF could not be created.";
         }
         setFrame((current) => ({ ...current, state: "listening", transcript: "", finalTranscript: "", message }));
-        speak(message);
+        reply(message);
         return;
       }
       if (isCrossDeviceUtterance(trimmed)) {
         try {
-          const currentRoute = CrossDeviceRouteSchema.safeParse(window.location.pathname);
+          const currentRoute = CrossDeviceRouteSchema.safeParse(pathname);
           const routed = await apiClient.routeCrossDeviceUtterance({
             utterance: trimmed,
             clientInstanceId: webClientInstanceId(),
@@ -435,7 +442,7 @@ export const PersistentVoiceRuntimeProvider = ({
               latencyMs: Math.round(performance.now() - started),
               message: responseText,
             }));
-            speak(responseText);
+            reply(responseText);
             const command = routed.command;
             if (
               command &&
@@ -448,7 +455,7 @@ export const PersistentVoiceRuntimeProvider = ({
                   if (!current) continue;
                   if (["SUCCEEDED", "FAILED", "REJECTED", "EXPIRED", "CANCELLED", "TARGET_OFFLINE"].includes(current.status)) {
                     setFrame((frame) => ({ ...frame, message: current.safeMessage }));
-                    speak(current.safeMessage);
+                    reply(current.safeMessage);
                     break;
                   }
                 }
@@ -468,7 +475,7 @@ export const PersistentVoiceRuntimeProvider = ({
             latencyMs: Math.round(performance.now() - started),
             message: responseText,
           }));
-          speak(responseText);
+          reply(responseText);
           return;
         }
       }
@@ -482,7 +489,7 @@ export const PersistentVoiceRuntimeProvider = ({
         const deterministic = runDeterministicVoiceNavigationTarget(
           target.id,
           {
-            pathname: window.location.pathname,
+            pathname: pathname,
             navigate: onNavigate,
             goBack: () => window.history.back(),
             goForward: () => window.history.forward(),
@@ -506,7 +513,7 @@ export const PersistentVoiceRuntimeProvider = ({
           latencyMs: Math.round(performance.now() - started),
           message: responseText,
         }));
-        speak(responseText);
+        reply(responseText);
         return;
       }
       const memoryText = memoryTextFromVoiceCommand(trimmed);
@@ -538,7 +545,7 @@ export const PersistentVoiceRuntimeProvider = ({
             latencyMs: Math.round(performance.now() - started),
             message: responseText,
           }));
-          speak(responseText);
+          reply(responseText);
           return;
         } catch (error) {
           const responseText =
@@ -558,7 +565,7 @@ export const PersistentVoiceRuntimeProvider = ({
             latencyMs: Math.round(performance.now() - started),
             message: responseText,
           }));
-          speak(responseText);
+          reply(responseText);
           return;
         }
       }
@@ -567,7 +574,7 @@ export const PersistentVoiceRuntimeProvider = ({
         const navigation = runDeterministicVoiceNavigation(
           navigationSequence.navigation,
           {
-            pathname: window.location.pathname,
+            pathname: pathname,
             navigate: onNavigate,
             goBack: () => window.history.back(),
             goForward: () => window.history.forward(),
@@ -589,7 +596,7 @@ export const PersistentVoiceRuntimeProvider = ({
             const activation = runDeterministicVoiceNavigation(
               navigationSequence.activation,
               {
-                pathname: window.location.pathname,
+                pathname: pathname,
                 navigate: onNavigate,
                 goBack: () => window.history.back(),
                 goForward: () => window.history.forward(),
@@ -617,14 +624,14 @@ export const PersistentVoiceRuntimeProvider = ({
               latencyMs: Math.round(performance.now() - started),
               message: responseText,
             }));
-            speak(responseText);
+            reply(responseText);
           };
           window.setTimeout(() => activateWhenRendered(12), 150);
           return;
         }
       }
       const deterministic = runDeterministicVoiceNavigation(trimmed, {
-        pathname: window.location.pathname,
+        pathname: pathname,
         navigate: onNavigate,
         goBack: () => window.history.back(),
         goForward: () => window.history.forward(),
@@ -643,7 +650,7 @@ export const PersistentVoiceRuntimeProvider = ({
           latencyMs: Math.round(performance.now() - started),
           message: responseText,
         }));
-        speak(responseText);
+        reply(responseText);
         void apiClient.recordVoiceMetric({
           sessionId: sessionIdRef.current,
           provider: "browser_speech_recognition",
@@ -671,7 +678,7 @@ export const PersistentVoiceRuntimeProvider = ({
           latencyMs: Math.round(performance.now() - started),
           message: responseText,
         }));
-        speak(responseText);
+        reply(responseText);
         return;
       }
       const appCommand = parseApplicationVoiceCommand(trimmed);
@@ -701,7 +708,7 @@ export const PersistentVoiceRuntimeProvider = ({
               latencyMs: Math.round(performance.now() - started),
               message: responseText,
             }));
-            speak(responseText);
+            reply(responseText);
             return;
           }
           await apiClient.dispatchNativeCapability({
@@ -725,7 +732,7 @@ export const PersistentVoiceRuntimeProvider = ({
             latencyMs: Math.round(performance.now() - started),
             message: responseText,
           }));
-          speak(responseText);
+          reply(responseText);
           void apiClient.recordVoiceMetric({
             sessionId: sessionIdRef.current,
             provider: "browser_speech_recognition",
@@ -754,7 +761,7 @@ export const PersistentVoiceRuntimeProvider = ({
             latencyMs: Math.round(performance.now() - started),
             message: responseText,
           }));
-          speak(responseText);
+          reply(responseText);
           return;
         }
       }
@@ -782,11 +789,9 @@ export const PersistentVoiceRuntimeProvider = ({
           language: "en-US",
           wakeWordDetected: true,
           source: "browser",
-          pageContext: collectVoicePageContext(
-            window.location.pathname,
-            transcript,
-            preservedSelection,
-          ),
+          ...(pathname === "/conversation" ? {} : {
+            pageContext: collectVoicePageContext(pathname, transcript, preservedSelection),
+          }),
         });
         if (activeTurnIdRef.current === turnId) activeTurnIdRef.current = null;
         await loadPendingApproval(response.approvalRequestId);
@@ -804,7 +809,7 @@ export const PersistentVoiceRuntimeProvider = ({
         if (/open command center/i.test(trimmed)) onNavigate("/commands");
         if (/show agents|open agents/i.test(trimmed)) onNavigate("/agents");
         if (/show approvals|open approvals/i.test(trimmed)) onNavigate("/approvals");
-        speak(responseText);
+        reply(responseText);
         void apiClient.recordVoiceMetric({
           sessionId: sessionIdRef.current,
           provider: "browser_speech_recognition",
@@ -827,10 +832,10 @@ export const PersistentVoiceRuntimeProvider = ({
           latencyMs: Math.round(performance.now() - started),
           message: responseText,
         }));
-        speak(responseText);
+        reply(responseText);
       }
     },
-    [apiClient, companyId, loadPendingApproval, onNavigate, speak],
+    [apiClient, companyId, loadPendingApproval, onNavigate, pathname, speak],
   );
 
   const decidePendingApproval = useCallback(
@@ -979,7 +984,48 @@ export const PersistentVoiceRuntimeProvider = ({
     }
   }, [apiClient, clearCaptureHeartbeat]);
 
-  const start = useCallback(async (takeOverCapture = true) => {
+  const acquireSession = useCallback(async (takeOverCapture: boolean, requested?: string) => {
+    const dashboard = sessionIdRef.current || requested
+      ? await apiClient.getVoiceDashboard()
+      : await apiClient.createVoiceSession({ wakeWordEnabled: true, reuseActiveSession: true });
+    const sessionId = requested ?? sessionIdRef.current ?? dashboard.sessions[0]?.id ?? null;
+    if (!sessionId) throw new Error("Voice session was not created.");
+    if (requested && !dashboard.sessions.some(session => session.id === requested && session.endedAt === null &&
+      !["stopped", "failed", "completed"].includes(session.status))) {
+      throw new Error("This conversation is read-only. Choose an active conversation to reply.");
+    }
+    activeVoiceProfileRef.current =
+      dashboard.profiles.find((profile) => profile.active) ?? null;
+    const lease = await apiClient.manageVoiceCaptureLease({
+      action: takeOverCapture ? "takeover" : "acquire",
+      voiceSessionId: sessionId,
+    });
+    if (lease.status !== "ACQUIRED") {
+      throw new Error(
+        lease.owner === "OVERLAY"
+          ? "Athena voice is active in the desktop overlay."
+          : "Voice capture is already active.",
+      );
+    }
+    sessionIdRef.current = sessionId;
+    return sessionId;
+  }, [apiClient]);
+
+  const submitText = useCallback(async (text: string, requested?: string) => {
+    if (requested && sessionIdRef.current && requested !== sessionIdRef.current)
+      throw new Error("Stop listening before switching conversations.");
+    if (recognitionRef.current) return submitTranscript(text, 0.99);
+    if (sessionIdRef.current || streamRef.current) throw new Error("Voice session is busy.");
+    try {
+      await acquireSession(false, requested);
+      await submitTranscript(text, 0.99);
+    } finally {
+      setFrame(current => ({ ...current, state: "stopped", sessionId: null }));
+      await releaseCaptureLease();
+    }
+  }, [acquireSession, releaseCaptureLease, submitTranscript]);
+
+  const start = useCallback(async (takeOverCapture = true, requested?: string) => {
     if (recognitionRef.current || active) return;
     const SpeechRecognition = speechRecognitionConstructor();
     if (!SpeechRecognition) {
@@ -1004,7 +1050,9 @@ export const PersistentVoiceRuntimeProvider = ({
         : "Requesting microphone permission.",
     }));
     try {
-      if (!streamRef.current) {
+      // The iOS recognizer owns the audio tap. A second WebKit stream competes for it.
+      const onDevice = SpeechRecognition === speechProviders.athenaOnDeviceRecognition;
+      if (!streamRef.current && !onDevice) {
         streamRef.current = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
@@ -1014,26 +1062,8 @@ export const PersistentVoiceRuntimeProvider = ({
           video: false,
         });
       }
-      hasMicrophoneGrantRef.current = true;
-      const dashboard = sessionIdRef.current
-        ? await apiClient.getVoiceDashboard()
-        : await apiClient.createVoiceSession({ wakeWordEnabled: true, reuseActiveSession: true });
-      const sessionId = sessionIdRef.current ?? dashboard.sessions[0]?.id ?? null;
-      if (!sessionId) throw new Error("Voice session was not created.");
-      sessionIdRef.current = sessionId;
-      activeVoiceProfileRef.current =
-        dashboard.profiles.find((profile) => profile.active) ?? null;
-      const lease = await apiClient.manageVoiceCaptureLease({
-        action: takeOverCapture ? "takeover" : "acquire",
-        voiceSessionId: sessionId,
-      });
-      if (lease.status !== "ACQUIRED") {
-        throw new Error(
-          lease.owner === "OVERLAY"
-            ? "Athena voice is active in the desktop overlay."
-            : "Voice capture is already active.",
-        );
-      }
+      hasMicrophoneGrantRef.current = !!streamRef.current;
+      const sessionId = await acquireSession(takeOverCapture, requested);
       clearCaptureHeartbeat();
       leaseHeartbeatRef.current = window.setInterval(() => {
         void apiClient
@@ -1049,8 +1079,7 @@ export const PersistentVoiceRuntimeProvider = ({
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
-      recognition.lang =
-        dashboard.profiles.find((profile) => profile.active)?.sttLanguage ?? "en-US";
+      recognition.lang = activeVoiceProfileRef.current?.sttLanguage ?? "en-US";
       recognition.onresult = handleResult;
       recognition.onerror = (event) => {
         if (event.error === "no-speech") {
@@ -1096,13 +1125,16 @@ export const PersistentVoiceRuntimeProvider = ({
       shouldRestartRecognitionRef.current = true;
       lastStartAtRef.current = performance.now();
       recognition.start();
-      window.localStorage.setItem(VOICE_ENABLED_KEY, "true");
+      if (!onDevice) {
+        window.localStorage.setItem(VOICE_ENABLED_KEY, "true");
+      }
       setFrame((current) => ({
         ...current,
         state: "listening",
         sessionId,
-        microphonePermission: "granted",
-        message: 'Listening locally. Say "Athena" or "Alexa" followed by a command.',
+        microphonePermission: onDevice ? "prompt" : "granted",
+        message: onDevice ? "Confirm microphone access on this device." :
+          'Listening locally. Say "Athena" or "Alexa" followed by a command.',
       }));
     } catch (error) {
       stopRecognition();
@@ -1121,7 +1153,7 @@ export const PersistentVoiceRuntimeProvider = ({
       }));
       window.localStorage.removeItem(VOICE_ENABLED_KEY);
     }
-  }, [active, apiClient, clearCaptureHeartbeat, handleResult, releaseCaptureLease, stopRecognition]);
+  }, [active, acquireSession, apiClient, clearCaptureHeartbeat, handleResult, releaseCaptureLease, stopRecognition]);
 
   const pause = useCallback(() => {
     if (!recognitionRef.current) return;
@@ -1217,18 +1249,19 @@ export const PersistentVoiceRuntimeProvider = ({
   }, [stop]);
 
   useEffect(() => {
-    if (window.localStorage.getItem(VOICE_ENABLED_KEY) === "true") {
+    if (!mobile && !speechProviders.athenaOnDeviceRecognition && window.localStorage.getItem(VOICE_ENABLED_KEY) === "true") {
       void startRef.current?.(false);
     }
     return () => {
       stopRecognition();
       void releaseCaptureLease();
     };
-  }, [releaseCaptureLease, stopRecognition]);
+  }, [mobile, releaseCaptureLease, stopRecognition]);
 
   useEffect(() => {
     const handleVisibility = () => {
       if (
+        !mobile && !speechProviders.athenaOnDeviceRecognition &&
         document.visibilityState === "visible" &&
         window.localStorage.getItem(VOICE_ENABLED_KEY) === "true" &&
         !recognitionRef.current &&
@@ -1244,7 +1277,7 @@ export const PersistentVoiceRuntimeProvider = ({
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [paused]);
+  }, [mobile, paused]);
 
   const value = useMemo<PersistentVoiceRuntimeValue>(
     () => ({
@@ -1259,6 +1292,7 @@ export const PersistentVoiceRuntimeProvider = ({
       stop,
       interrupt,
       stopSpeaking,
+      submitText,
       submitTranscript,
       speak,
       setPanelState: updatePanelState,
@@ -1276,6 +1310,7 @@ export const PersistentVoiceRuntimeProvider = ({
       start,
       stop,
       stopSpeaking,
+      submitText,
       submitTranscript,
       updatePanelState,
     ],
@@ -1284,7 +1319,7 @@ export const PersistentVoiceRuntimeProvider = ({
   return (
     <PersistentVoiceRuntimeContext.Provider value={value}>
       {children}
-      {active ? (
+      {!mobile && <>{active ? (
         <div className="persistent-voice-overlay" aria-hidden="true">
           <span className="persistent-voice-wave" />
           <span className="persistent-voice-label">
@@ -1477,6 +1512,7 @@ export const PersistentVoiceRuntimeProvider = ({
           </>
         ) : null}
       </aside>
+      </>}
     </PersistentVoiceRuntimeContext.Provider>
   );
 };

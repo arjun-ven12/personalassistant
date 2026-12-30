@@ -92,6 +92,17 @@ const result = (
     verifiedAt: new Date().toISOString(),
   });
 
+/** Public ingress cannot establish tailnet membership or device trust. */
+export class PublicCloudNetworkVerifier implements NetworkVerifier {
+  verify(input: NetworkVerificationInput) {
+    return Promise.resolve(result(input, {
+      state: "PUBLIC_NETWORK",
+      source: "direct_socket",
+      reasonCode: "PUBLIC_CLOUD_NO_PRIVATE_AUTHORITY",
+    }));
+  }
+}
+
 export class UnknownNetworkVerifier implements NetworkVerifier {
   verify(input: NetworkVerificationInput) {
     return Promise.resolve(

@@ -88,7 +88,8 @@ const StructuredValue = ({ value, depth = 0 }: { value: unknown; depth?: number 
   return <span className="marketing-artifact-null">Unsupported value</span>;
 };
 
-export const MarketingCampaignsPage = ({ apiClient, privateWorkspace = true, canDraft = true }: {
+export const MarketingCampaignsPage = ({ apiClient, privateWorkspace = true, canDraft = true, campaignId }: {
+  campaignId?: string | null;
   apiClient: ApiClient;
   privateWorkspace?: boolean;
   canDraft?: boolean;
@@ -120,7 +121,7 @@ export const MarketingCampaignsPage = ({ apiClient, privateWorkspace = true, can
     refetchOnWindowFocus: "always",
   });
   const [selectedId, setSelectedId] = useState<string | null>(
-    () => new URLSearchParams(window.location.search).get("campaign"),
+    () => campaignId ?? new URLSearchParams(window.location.search).get("campaign"),
   );
   const createDraft = useMutation({
     mutationFn: async () => apiClient.createMarketingCampaign(CreateMarketingCampaignRequestSchema.parse({

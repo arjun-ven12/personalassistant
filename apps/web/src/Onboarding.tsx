@@ -57,6 +57,7 @@ const roleDetails: Record<OnboardingPreferences["roles"][number], [LucideIcon, s
   "Business professional": [BriefcaseBusiness, "Strategy and operations"],
   Educator: [BookOpen, "Teach and mentor"],
   "Independent professional": [UserRound, "Manage client work"],
+  "Financial analyst": [CircleEllipsis, "Analyse financial data and review reports"],
   Other: [CircleEllipsis, "Describe your work"],
 };
 
@@ -114,12 +115,14 @@ export function Onboarding({
   profile,
   onClose,
   onEnter,
+  preferredPlan,
   canPrepareObjective = true,
 }: {
   apiClient: ApiClient;
   profile: OnboardingProfile;
   onClose: () => void;
   onEnter: () => void;
+  preferredPlan?: "FREE" | "PRO";
   canPrepareObjective?: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -136,14 +139,16 @@ export function Onboarding({
   const [version, setVersion] = useState(profile.version);
   const [preview, setPreview] = useState(profile.recommendations);
   const status = useQuery({queryKey: ["commercial-status"], queryFn: apiClient.getCommercialStatus, enabled: !canPrepareObjective});
-  const [choice, setChoice] = useState<"FREE" | "PRO">();
+  const [choice, setChoice] = useState<"FREE" | "PRO" | undefined>(preferredPlan);
+  const currentPlan = status.data?.account?.plan;
   const save = useMutation({
     onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["commercial-status"] });
       void queryClient.invalidateQueries({ queryKey: ["commercial-onboarding"] });
     },
     mutationFn: (value: OnboardingPreferences) =>
-      apiClient.saveOnboarding(version, value, value.completed ? choice : undefined),
-    onSuccess: (result) => {
+      apiClient.saveOnboarding(version, value, value.completed && canSwitch && choice !== currentPlan ? choice : undefined),
+    onSuccess: async (result) => {
       setVersion(result.version);
       setDraft(result.preferences);
       if (result.preferences.stage === 7) {
@@ -153,7 +158,7 @@ export function Onboarding({
       setPreview(result.recommendations);
       queryClient.setQueryData(["commercial-onboarding"], result);
       if (result.preferences.completed) {
-        void queryClient.invalidateQueries({queryKey: ["commercial-status"]});
+        await queryClient.invalidateQueries({queryKey: ["commercial-status"]});
         onEnter();
       }
     },
@@ -166,8 +171,8 @@ export function Onboarding({
   }, [draft.stage]);
   const update = (value: Partial<OnboardingPreferences>) =>
     setDraft((current) => ({ ...current, ...value }));
-  const currentPlan = status.data?.account?.plan;
   const canSwitch = status.data?.previewPro && status.data.account?.state === "ACTIVE" &&
+    !status.data.account.validUntil && !status.data.account.featureOverrides.length &&
     (currentPlan === "FREE" || (currentPlan === "PRO" && status.data.account.source === "PROMOTION"));
   const goals = [
     ...new Set([
@@ -299,12 +304,12 @@ export function Onboarding({
                 </button>
                 <button type="button" aria-pressed={draft.hasChatGPTPlus ?? false}
                   onClick={() => update({hasChatGPTPlus: !draft.hasChatGPTPlus})}>
-                  <MessageCircle size={21}/><span><strong>ChatGPT Plus</strong><small>I have a personal subscription.</small></span>
+                  <MessageCircle size={21}/><span><strong>ChatGPT Plus</strong><small>Check subscription support. API access is separate.</small></span>
                   {draft.hasChatGPTPlus && <Check size={16}/>}
                 </button>
               </div>
               <p className="onboarding-note">Connecting is optional. You can change models later in Settings.</p>
-              {(draft.hasChatGPTPlus || draft.hasApiAccess) && <ModelConnections key={String(draft.hasChatGPTPlus)} apiClient={apiClient} mode={draft.hasChatGPTPlus?"onboarding":"models"}/>}
+              {(draft.hasChatGPTPlus || draft.hasApiAccess) && <ModelConnections key={String(draft.hasApiAccess)} apiClient={apiClient} mode={draft.hasApiAccess ? "models" : "onboarding"}/>}
             </fieldset>
           </>
         )}
@@ -354,8 +359,8 @@ export function Onboarding({
               <div className="onboarding-grid plans">
                 {(["FREE", "PRO"] as const).map(plan => {
                   const pro = plan === "PRO";
-                  const selected = (choice ?? currentPlan) === plan;
-                  return <button key={plan} type="button" aria-pressed={selected} disabled={!canSwitch}
+                  const selected = ((canSwitch ? choice : undefined) ?? currentPlan) === plan;
+                  return <button key={plan} type="button" aria-pressed={selected} disabled={save.isPending || !canSwitch}
                     onClick={() => setChoice(plan)}>
                     <strong> {pro ? "Pro" : "Free"}</strong>
                     <small>{pro ? "For complex, recurring projects" : "For everyday projects"}</small>
@@ -366,8 +371,9 @@ export function Onboarding({
                   </button>;
                 })}
               </div>
-              <p className="onboarding-note">{canSwitch ? "Preview access. Enter Athena to confirm your plan. No payment required." :
-                "Your current plan stays active."}</p>
+              <p className="onboarding-note">{canSwitch
+                ? "Pro is free for now. No card is required, and you won’t be charged automatically later."
+                : "Your current plan stays active. Plan changes are unavailable for this account."}</p>
               <p className="onboarding-note">For private infrastructure or custom integrations, enquire about Business in Settings.</p>
             </fieldset>}
             {!canPrepareObjective && !currentPlan && <p role="status">{status.isError ? "Plan details are unavailable. Your current plan stays active." : "Loading plan details…"}</p>}
@@ -401,7 +407,7 @@ export function Onboarding({
         <button
           className="onboarding-continue"
           type="button"
-          disabled={!valid || save.isPending}
+          disabled={!valid || save.isPending || (draft.stage === 7 && !canPrepareObjective && status.isPending)}
           onClick={() =>
             save.mutate({
               ...draft,
@@ -411,7 +417,9 @@ export function Onboarding({
             })
           }
         >
-          {save.isPending ? "Saving…" : draft.stage === 7 ? "Enter Athena" : "Continue"}
+          {save.isPending ? "Saving…" : draft.stage !== 7 ? "Continue" :
+            canSwitch && choice === "PRO" && currentPlan === "FREE" ? "Upgrade to Pro and enter Athena" :
+            canSwitch && choice === "FREE" && currentPlan === "PRO" ? "Switch to Free and enter Athena" : "Enter Athena"}
           <ArrowRight size={18} />
         </button>
       </footer>

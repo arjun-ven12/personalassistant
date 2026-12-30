@@ -7,6 +7,40 @@ import { ApiSecurityError } from "../identity/errors.js";
 
 export class CommercialPlanStore {
   constructor(private readonly database: PostgresDatabase) {}
+  // Explicit opt-in for the public launch. Initialise an empty catalogue once.
+  // Never replace an administrator's configuration or re-enable a disabled plan.
+  async initialiseNoChargeCatalogue() {
+    await this.database.transaction("commercial-no-charge-catalogue", async () => {
+      if ((await this.list()).length !== 0) return;
+      for (const plan of ["FREE", "PRO"] as const) {
+        const pro = plan === "PRO";
+        await this.save({
+          plan,
+          version: 0,
+          enabled: true,
+          monthlyPriceId: null,
+          annualPriceId: null,
+          usagePriceId: null,
+          entitlements: {
+            features: ["workspace", "agents", "automation"],
+            models: [],
+            integrations: [],
+            limits: {
+              dailyUnits: 0,
+              monthlyUnits: 0,
+              agentConcurrency: pro ? 2 : 1,
+              workflowSteps: pro ? 16 : 8,
+              automationRunsPerDay: pro ? 10 : 3,
+              storageBytes: 1048576,
+              projects: pro ? 3 : 1,
+              priority: 0,
+            },
+          },
+        });
+      }
+    });
+  }
+
   async list() {
     const result = await this.database.pool.query<{
       plan: string;

@@ -1,3 +1,5 @@
+import { CommercialPlanStore } from "./commercial/plans.js";
+import { readLabHandoffConfiguration } from "./identity/lab-handoff.js";
 import { homedir } from "node:os";
 import { join as joinLocal } from "node:path";
 import { mkdir as ensureDirectory } from "node:fs/promises";
@@ -18,6 +20,7 @@ import {
   StaticNetworkVerifier,
   TailscaleLocalApiClient,
   TailscaleNetworkVerifier,
+  PublicCloudNetworkVerifier,
   UnknownNetworkVerifier,
 } from "./identity/network.js";
 import { PostgresIdentityStore } from "./identity/postgres-store.js";
@@ -256,6 +259,9 @@ if (environment.STORE_MODE === "postgres") {
   if (migrationStatus.state !== "current") {
     throw new Error("Database migrations are not current. Run db:migrate:deploy.");
   }
+  if (environment.COMMERCIAL_NO_CHARGE_PRO && environment.COMMERCIAL_SIGNUP_ENABLED) {
+    await new CommercialPlanStore(database).initialiseNoChargeCatalogue();
+  }
   identityStore = new PostgresIdentityStore(database.pool);
   const postgresGovernance = new PostgresGovernanceStore(database.pool, BUILT_IN_TOOLS);
   await postgresGovernance.initialise();
@@ -445,7 +451,9 @@ const serverExecutionSigner = environment.READ_ONLY_EXECUTION_ENABLED
   : undefined;
 
 const networkVerifier =
-  environment.NETWORK_VERIFIER_MODE === "tailscale"
+  environment.NETWORK_VERIFIER_MODE === "public-cloud"
+    ? new PublicCloudNetworkVerifier()
+    : environment.NETWORK_VERIFIER_MODE === "tailscale"
     ? new TailscaleNetworkVerifier({
         lookup: new TailscaleLocalApiClient(environment.TAILSCALE_LOCALAPI_SOCKET),
         trustServeProxy: environment.TAILSCALE_TRUST_SERVE_PROXY,
@@ -480,12 +488,19 @@ const secureReader =
       )
     : undefined;
 
+const labHandoff = readLabHandoffConfiguration(process.env);
+delete process.env.LAB_HANDOFF_KEY_B64;
+if (labHandoff && (labHandoff.role !== "issuer" || environment.NODE_ENV !== "production" ||
+    !database || environment.WEB_ORIGIN !== labHandoff.boundary.issuer))
+  throw new Error("LAB_HANDOFF_ISSUER_CONFIGURATION_DENIED");
 const app = await buildApi({
+  ...(labHandoff ? { labHandoffIssuer: labHandoff.boundary } : {}),
   ...(secureReader ? { secureReader } : {}),
   mcpLocalFixtureEnabled: environment.MCP_LOCAL_FIXTURE_ENABLED,
   ...(customerEngineeringHome ? {customerEngineeringHome} : {}),
   customerLocalInference: environment.COMMERCIAL_LOCAL_INFERENCE,
   commercialPreviewPro: environment.COMMERCIAL_PREVIEW_PRO,
+  commercialNoChargePro: environment.COMMERCIAL_NO_CHARGE_PRO,
   commercialSignupEnabled: environment.COMMERCIAL_SIGNUP_ENABLED,
   ...(environment.COMMERCIAL_ADMIN_OWNER_ID ? { commercialAdminOwnerId: environment.COMMERCIAL_ADMIN_OWNER_ID } : {}),
   ...(environment.NODE_ENV !== "production" && environment.PADDLE_SANDBOX_API_KEY && environment.PADDLE_SANDBOX_WEBHOOK_SECRET && environment.PADDLE_SANDBOX_CHECKOUT_ORIGIN ? { paddleSandbox: { apiKey: environment.PADDLE_SANDBOX_API_KEY, signingSecret: environment.PADDLE_SANDBOX_WEBHOOK_SECRET, checkoutOrigin: environment.PADDLE_SANDBOX_CHECKOUT_ORIGIN } } : {}),
@@ -559,7 +574,7 @@ const app = await buildApi({
   productionNetworkVerifierConfigured:
     environment.NODE_ENV !== "production" ||
     environment.NETWORK_VERIFIER_MODE === "tailscale" ||
-    environment.DEPLOYMENT_MODE === "cloud",
+    environment.NETWORK_VERIFIER_MODE === "public-cloud",
   executionStore,
   repositoryStore,
   patchStore,

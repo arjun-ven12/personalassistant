@@ -43,7 +43,7 @@ const cloudProfile = parseApiEnvironment({
   TRUSTED_PROXY_MODE: "none",
   PRIVATE_NETWORK_REQUIRED: "false",
   TAILSCALE_REQUIRED: "false",
-  NETWORK_VERIFIER_MODE: "unknown",
+  NETWORK_VERIFIER_MODE: "public-cloud",
   STORE_MODE: "postgres",
   DATABASE_URL: "postgresql://placeholder.invalid/assistant?sslmode=require",
   DATABASE_POOL_SIZE: "10",

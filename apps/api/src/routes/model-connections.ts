@@ -51,25 +51,12 @@ export function registerModelConnections(
   app.get("/api/model-connections", { preHandler: read }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const { scope, identity } = resolve(request);
-    const workspace = models.workspace(scope);
-    const connections = [...workspace.links]
-      .filter(
-        ([, link]) => link.expires > Date.now() && link.session === identity.session.id,
-      )
-      .map(([source, link]) => ({
-        source,
-        connectionId: link.id,
-        models: link.models,
-        expiresAt: new Date(link.expires).toISOString(),
-      }));
     return {
       stopped: await context.emergencyStopActive(),
       downloads:
         models.enabled && request.ip === "127.0.0.1" && login ? localModels : [],
-      connections,
       local: await localCatalog(),
-      specialist: workspace.specialist ?? null,
-      engineering: workspace.engineering ?? null,
+      ...await models.sessionView(scope, identity.session.id),
       signIn: !!login && request.ip === "127.0.0.1",
       customer:
         (await context.commercialBoundary?.accountKind(identity.user.id)) ===

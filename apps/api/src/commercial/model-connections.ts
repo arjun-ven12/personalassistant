@@ -254,6 +254,34 @@ export class ModelConnections {
     }
     return entry;
   }
+  async sessionView(scope: string, sessionId: string) {
+    const workspace = this.workspace(scope);
+    const chat = workspace.links.get("chatgpt");
+    // Only the link's existence crosses sessions. Recheck after the asynchronous
+    // session lookup in case it expired, disconnected or was replaced.
+    const chatgptConnectedElsewhere = Boolean(
+      chat && chat.session !== sessionId && chat.expires > Date.now() &&
+      await this.valid(chat.session, scope.split(":")[0]!) &&
+      workspace.links.get("chatgpt") === chat && chat.expires > Date.now(),
+    );
+    const connections = [...workspace.links]
+      .filter(([, link]) => link.session === sessionId && link.expires > Date.now())
+      .map(([source, link]) => ({
+        source,
+        connectionId: link.id,
+        models: link.models,
+        expiresAt: new Date(link.expires).toISOString(),
+      }));
+    const visible = (choice?: Choice) =>
+      choice?.source === "chatgpt" && !connections.some(item => item.source === "chatgpt")
+        ? null : choice ?? null;
+    return {
+      chatgptConnectedElsewhere,
+      connections,
+      specialist: visible(workspace.specialist),
+      engineering: visible(workspace.engineering),
+    };
+  }
   async connect(
     scope: string,
     session: string,

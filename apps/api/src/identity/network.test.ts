@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  PublicCloudNetworkVerifier,
   DevelopmentLoopbackNetworkVerifier,
   StaticNetworkVerifier,
   TailscaleNetworkVerifier,
   isTailscaleAddress,
 } from "./network.js";
+
+it("never grants private authority on public cloud ingress", async () => {
+  const verifier = new PublicCloudNetworkVerifier();
+  for (const remoteAddress of ["127.0.0.1", "10.0.0.1", "100.64.0.1"]) {
+    const result = await verifier.verify({ remoteAddress, tailscaleUserLogin: "test@example.test" });
+    expect(result.state).toBe("PUBLIC_NETWORK");
+    expect(result.userLogin).toBeUndefined();
+  }
+});
 
 describe("Tailscale network verification", () => {
   it("parses official IPv4, IPv6, and mapped address ranges", () => {

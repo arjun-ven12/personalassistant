@@ -137,10 +137,12 @@ const dashboardPathFromTarget = (target: string) =>
   target.startsWith("dashboard:") ? target.slice("dashboard:".length) : null;
 
 export const PersistentSpatialRuntimeProvider = ({
+  mobile = false,
   apiClient,
   onNavigate,
   children,
 }: {
+  mobile?: boolean;
   apiClient: ApiClient;
   onNavigate: (path: string) => void;
   children: ReactNode;
@@ -362,7 +364,11 @@ export const PersistentSpatialRuntimeProvider = ({
   }, [stopInternal]);
 
   useEffect(() => {
-    if (window.localStorage.getItem(RUNTIME_ENABLED_KEY) === "true") {
+    if (mobile && (active || paused)) stop();
+  }, [mobile, active, paused, stop]);
+
+  useEffect(() => {
+    if (!mobile && window.localStorage.getItem(RUNTIME_ENABLED_KEY) === "true") {
       void start();
     }
     return () => {
@@ -370,12 +376,12 @@ export const PersistentSpatialRuntimeProvider = ({
       runtimeRef.current = null;
       spatialInteractionBridge.updatePointer(null);
     };
-  }, [start]);
+  }, [mobile, start]);
 
   useEffect(() => {
     const handleVisibility = () => {
       if (
-        document.visibilityState === "visible" &&
+        !mobile && document.visibilityState === "visible" &&
         window.localStorage.getItem(RUNTIME_ENABLED_KEY) === "true" &&
         !runtimeRef.current &&
         !paused
@@ -386,7 +392,7 @@ export const PersistentSpatialRuntimeProvider = ({
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [paused, start]);
+  }, [mobile, paused, start]);
 
   const value = useMemo<PersistentSpatialRuntimeValue>(
     () => ({
@@ -422,6 +428,7 @@ export const PersistentSpatialRuntimeProvider = ({
   return (
     <PersistentSpatialRuntimeContext.Provider value={value}>
       {children}
+      {!mobile && <>
       <video
         ref={videoRef}
         aria-label="Persistent local hand tracking camera feed"
@@ -600,6 +607,7 @@ export const PersistentSpatialRuntimeProvider = ({
           </>
         ) : null}
       </aside>
+      </>}
     </PersistentSpatialRuntimeContext.Provider>
   );
 };

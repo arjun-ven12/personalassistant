@@ -183,6 +183,27 @@ describe("commercial boundary", () => {
       false,
     );
   });
+  it("saves Home layout per account and rejects routes, duplicates and plan overrides",async()=>{
+    const service=new OnboardingService(new MemoryOnboardingStore());
+    const owner=id();
+    const home={
+      sections:["shortcuts","progress","chats","work","activity","compute"],
+      hidden:["activity"],pins:["engineering","conversation"],topics:["goals"],recommendations:false
+    };
+    const preferences={...initialOnboardingPreferences,home};
+    const input=OnboardingUpdateSchema.parse({version:0,preferences});
+    await service.save(owner,input);
+    expect((await service.get(owner)).preferences.home).toEqual(home);
+    expect((await service.get(id())).preferences.home).toBeUndefined();
+    const next = {...home, preferredName:"Ari", hiddenPins:["settings"], topics:["engineering","schedules"]};
+    await service.save(owner,OnboardingUpdateSchema.parse({version:1, preferences:{...preferences, home:next}}));
+    expect((await service.get(owner)).preferences.home).toEqual(next);
+    for(const invalid of [{pins:["/lab"]},{pins:["agents","agents"]},{plan:"PRO"},{sections:Array(6).fill("compute")},
+      {hiddenPins:["engineering"]},{hiddenPins:["/security"]},{topics:["goals","goals"]},{preferredName:"\u0000"}]) {
+      expect(OnboardingUpdateSchema.safeParse({version:1,preferences:{...preferences,home:{...home,...invalid}}}).success).toBe(false);
+    }
+  });
+
   it("persists bounded account onboarding with owner isolation and version conflicts", async () => {
     const service = new OnboardingService(new MemoryOnboardingStore());
     const owner = id();

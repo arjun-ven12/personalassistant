@@ -167,3 +167,37 @@ it("keeps project sharing separate from specialist selection and invalidates rep
   await expect(run("one:project")).rejects.toThrow();
   expect(request).toHaveBeenCalledTimes(3);
 });
+
+it("shares only live ChatGPT status across sessions of one owner and company", async () => {
+  const valid = vi.fn((session: string, owner: string) =>
+    Promise.resolve(session === "web" && owner === "owner"));
+  const models = new ModelConnections(false, valid);
+  const scope = "owner:workspace";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    Response.json({ models: [{ visibility: "list", slug: "example" }] }),
+  ));
+  await models.connect(scope, "web", "chatgpt", randomUUID());
+  const workspace = models.workspace(scope);
+  workspace.specialist = { source: "chatgpt", model: "example" };
+  const link = workspace.links.get("chatgpt")!;
+  const mobile = await models.sessionView(scope, "mobile");
+  expect(mobile).toEqual({
+    chatgptConnectedElsewhere: true, connections: [], specialist: null, engineering: null,
+  });
+  const web = await models.sessionView(scope, "web");
+  expect(web.chatgptConnectedElsewhere).toBe(false);
+  expect(web.connections).toMatchObject([{source: "chatgpt", models: ["example"]}]);
+  await expect(models.generate(scope, "Reply", "Example", "mobile")).rejects.toThrow();
+  for (const other of ["owner:other", "other:workspace"]) {
+    expect((await models.sessionView(other, "mobile")).chatgptConnectedElsewhere).toBe(false);
+  }
+  valid.mockResolvedValueOnce(false);
+  expect((await models.sessionView(scope, "mobile")).chatgptConnectedElsewhere).toBe(false);
+  link.expires = Date.now() - 1;
+  expect((await models.sessionView(scope, "mobile")).chatgptConnectedElsewhere).toBe(false);
+  link.expires = Date.now() + 30000;
+  const reading = models.sessionView(scope, "mobile");
+  workspace.links.delete("chatgpt");
+  expect((await reading).chatgptConnectedElsewhere).toBe(false);
+  expect((await models.sessionView(scope, "mobile")).chatgptConnectedElsewhere).toBe(false);
+});

@@ -31,7 +31,7 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
   const [signInUrl,setSignInUrl]=useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [source, setSource] = useState(mode === "onboarding" ? "chatgpt" : "local");
+  const [source, setSource] = useState(mode === "engineering" ? "local" : mode === "onboarding" ? "chatgpt" : "openai");
   const [choice, setChoice] = useState("");
   const [answer, setAnswer] = useState("");
   const [consent, setConsent] = useState(false);
@@ -41,11 +41,12 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
   const query = useQuery({
     queryKey: ["model-connections"],
     queryFn: apiClient.getModelConnections,
-    refetchInterval: waiting ? 2500 : 60000,
+    refetchInterval: waiting ? 2500 : 15000,
+    refetchOnWindowFocus: "always",
     staleTime: 0,
     retry: false,
   });
-  const data = query.data;
+  const data = query.isError ? undefined : query.data;
   const engineering = mode === "engineering";
   const compact = mode === "settings" || engineering;
   const link = data?.connections.find((item) => item.source === source);
@@ -54,7 +55,9 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
   const chosen = available.includes(choice) ? choice : selected?.source === source && available.includes(selected.model) ? selected.model : (available[0] ?? "");
   const disconnected = selected && selected.source !== "local" && !data?.connections.some(item=>item.source===selected.source && item.models.includes(selected.model));
   const connected = data?.connections.some((item) => item.source === "chatgpt");
+  const linkedElsewhere = !connected && data?.chatgptConnectedElsewhere === true;
   const select = (id: string) => {
+    if (busy || id === source) return;
     setSource(id);
     setChoice("");
     setConsent(false);
@@ -70,6 +73,16 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
     setAnswer("");
     const input: Record<string, string> = { action };
     try {
+      if (action !== "test" && !password.current?.value) {
+        setMessage("Enter your Athena password to confirm the change.");
+        password.current?.focus();
+        return;
+      }
+      if (action === "connect" && !/^[!-~]{12,512}$/.test(credential.current?.value.trim() ?? "")) {
+        setMessage("Enter a valid " + labels[source] + " API key (12–512 characters, no spaces).");
+        credential.current?.focus();
+        return;
+      }
       if (
         action === "connect" ||
         action === "disconnect" ||
@@ -84,14 +97,10 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
       if (action === "test") input.prompt = prompt.current?.value ?? "";
       if (action === "connect") {
         input.credential = credential.current?.value.trim() ?? "";
-        if (credential.current) credential.current.value = "";
       }
       if (action !== "test") {
         const value = password.current?.value;
-        if (!value) {
-          setMessage("Confirm your Athena password to continue.");
-          return;
-        }
+        if (!value) return;
         if (password.current) password.current.value = "";
         const challenge = await apiClient.createRecentAuthChallenge(
           "modify_security_settings",
@@ -102,6 +111,7 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
           password: value,
         });
       }
+      if (action === "connect" && credential.current) credential.current.value = "";
       const result = await apiClient.changeModelConnection(input);
       if (result.url) {
         const url = new URL(result.url);
@@ -125,7 +135,7 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
       setMessage(
         (
           {
-            connect: "Key verified. Choose a model below.",
+            connect: data.customer ? "Key verified for this session." : "Key verified. Choose a model below.",
             disconnect: "Disconnected.",
             choose: "Model selected.",
             download: "Download complete.",
@@ -134,6 +144,28 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
         )[action] ?? "",
       );
     } catch (error) {
+      if (error instanceof ApiClientError) {
+        if (error.status === 401 && action !== "test" && credential.current?.value) {
+          setMessage("Password confirmation failed. Check your Athena password and try again.");
+          return;
+        }
+        if (error.status === 401) {
+          setMessage("Sign in to Athena again to connect a provider.");
+          return;
+        }
+        if (error.code === "CUSTOMER_ROUTE_DENIED") {
+          setMessage("Your current account does not include model connections. Check Product access in Settings.");
+          return;
+        }
+        if (error.code === "MODEL_UNAVAILABLE" && action === "connect") {
+          setMessage("Could not verify the " + labels[source] + " key. Check that the key can list models for this provider.");
+          return;
+        }
+        if (error.status === 429) {
+          setMessage("Too many connection attempts. Wait a minute before retrying.");
+          return;
+        }
+      }
       if(error instanceof ApiClientError && ["EMERGENCY_STOP","COMMERCIAL_USAGE_DENIED","PRIVATE_MODEL_INPUT"].includes(error.code)){setMessage(error.message);return;}
       setMessage(
         "Request failed. Check your Athena password, provider access and model availability.",
@@ -145,9 +177,7 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
   }
   const title = engineering
     ? "Local engineering model"
-    : mode === "onboarding"
-      ? "Connect your ChatGPT account"
-      : "Your AI connections";
+    : "Your AI connections";
   const panel = (
     <div className="ath-model" aria-busy={busy}>
       {!compact && <h2>{title}</h2>}
@@ -156,15 +186,17 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
       {!data ? (
         <p>
           {query.isError
-            ? "Model connections unavailable."
+            ? query.error instanceof ApiClientError && query.error.code === "CUSTOMER_ROUTE_DENIED"
+              ? "Your plan needs workspace access for model connections. Check Product access in Settings."
+              : "Could not load connections. Check your session and try again."
             : "Checking available models…"}
+          {query.isError && <button type="button" onClick={() => void query.refetch()}>Retry</button>}
         </p>
       ) : (
         <>
           {data.stopped && <p role="alert">Emergency stop is active. Model requests and downloads are paused until an authorised owner releases it in Security.</p>}
-          {mode !== "onboarding" && (
-            <div className="ath-source">
-              {(engineering ? ["local"] : Object.keys(labels)).map((id) => (
+          <div className="ath-source">
+              {(engineering ? ["local"] : ["openai", "anthropic", "gemini", "chatgpt", "local"]).map((id) => (
                 <button
                   type="button"
                   aria-pressed={source === id}
@@ -187,14 +219,13 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
                         : data.connections.some((c) => c.source === id)
                           ? "Connected"
                           : id === "chatgpt"
-                            ? "Plan access"
+                            ? linkedElsewhere ? "Connected elsewhere" : data.signIn ? "Plan access" : "Local only"
                             : "API key"}
                     </small>
                   </span>
                 </button>
               ))}
-            </div>
-          )}
+          </div>
           {source === "local" ? (
             <>
               <p>
@@ -236,22 +267,22 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
             </>
           ) : source === "chatgpt" ? (
             <>
-              <p>
-                Use an eligible ChatGPT plan with your permission. Your chats stay
-                private. OpenAI API billing is separate.
-              </p>
-              {!link && !data.signIn && (
-                <p>
-                  Sign-in requires Athena’s local preview on this computer. Hosted
-                  access needs OpenAI approval.
-                </p>
-              )}
+              {linkedElsewhere ? (
+                <p role="status">ChatGPT is connected in another Athena session for this workspace. Use that session to run models or disconnect.</p>
+              ) : !link && !data.signIn ? (
+                <>
+                  <p>ChatGPT Plus sign-in is unavailable on hosted Athena. Plus does not include OpenAI API credits.</p>
+                  <button type="button" className="ath-primary" disabled={busy} onClick={() => select("openai")}>
+                    Use an OpenAI API key
+                  </button>
+                </>
+              ) : <p>Connect an eligible ChatGPT plan. Your chat history stays private.</p>}
             </>
           ) : (
             !link && (
               <>
                 <p>
-                  Use your {labels[source]} developer key. Connecting checks the model
+                  {data.customer && "Your workspace permits key verification only. External inference is disabled. "}Use your {labels[source]} developer key. Connecting checks the model
                   catalogue. Requests can incur charges from your provider.
                 </p>
                 <label>
@@ -260,9 +291,11 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
                     ref={credential}
                     type="password"
                     autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     spellCheck={false}
                     placeholder="Paste a provider key"
-                    maxLength={512}
+                    maxLength={513}
                   />
                 </label>
               </>
@@ -295,7 +328,7 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
               </select>
             </label>
           )}
-          {link && (
+          {link && !data.customer && (
             <label className="ath-allow">
               <input
                 type="checkbox"
@@ -306,29 +339,34 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
               assignments for this workspace. Usage may be billed.
             </label>
           )}
-          {(source === "local" || link || source !== "chatgpt" || data.signIn) && (
+          {(source !== "chatgpt" || link || (data.signIn && !linkedElsewhere)) && (
             <label>
               Confirm Athena password
               <input
                 type="password"
                 ref={password}
                 autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
                 placeholder="Required to change connections"
               />
             </label>
           )}
           <div className="ath-row">
-            {source !== "local" && !link && (
+            {source !== "local" && !link && (source !== "chatgpt" || (data.signIn && !linkedElsewhere)) && (
               <button
                 type="button"
                 className="ath-primary"
-                disabled={busy || (source === "chatgpt" && !data.signIn)}
+                disabled={busy}
                 onClick={() => void run(source === "chatgpt" ? "signin" : "connect")}
               >
                 {source === "chatgpt" ? "Connect with ChatGPT" : "Verify API key"}
               </button>
             )}
-            {chosen && (
+            {link && data.customer && source !== "local" && (
+              <p>External keys can be verified here. This account only runs prompts on approved local models.</p>
+            )}
+            {chosen && !(data.customer && source !== "local") && (
               <button
                 className="ath-primary"
                 disabled={busy || (!!link && !consent)}
@@ -352,8 +390,9 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
               {selected.model}
             </p>
           )}
-          {disconnected && <p>Reconnect this provider or select another model to continue.</p>}
-          {selected && !disconnected && mode === "models" && (
+          {disconnected && !(linkedElsewhere && selected.source === "chatgpt") && <p>Reconnect this provider or select another model to continue.</p>}
+
+          {selected && !disconnected && (!data.customer || selected.source === "local") && mode === "models" && (
             <div className="ath-try">
               <label>
                 Try {selected.model}
@@ -390,7 +429,7 @@ export function ModelConnections({ apiClient, mode = "models" }: Props) {
     <details className="panel ath-compact">
       <summary>
         {engineering ? <Cpu size={16} /> : <Cloud size={16} />}
-        {title} <small>{selected?.model ?? "Manage"}</small>
+        {title} <small>{!engineering && linkedElsewhere ? "ChatGPT connected elsewhere" : selected?.model || "Manage"}</small>
         <ChevronDown size={16} />
       </summary>
       {panel}
