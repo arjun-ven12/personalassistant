@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private String pendingRoute;
     private String lastPage;
     private WebMessagePort exportPort;
+    private WebMessagePort screenshotPort;
     private ValueCallback<Uri[]> fileResult;
     private byte[] pendingExport;
 
@@ -179,6 +180,7 @@ public final class MainActivity extends Activity {
                 if (view == web && request.isForMainFrame() && request.hasGesture()
                         && PRODUCTION_ORIGIN.equals(origin) && trustedPage(Uri.parse(view.getUrl()))
                         && (LAB_ORIGIN + ENTRY).equals(request.getUrl().toString())) {
+                    protectScreen();
                     closeExportPort();
                     ((android.view.ViewGroup) view.getParent()).removeView(view);
                     web = null;
@@ -193,6 +195,7 @@ public final class MainActivity extends Activity {
                 return deniedResource();
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                protectScreen();
                 closeExportPort();
                 view.setVisibility(View.INVISIBLE);
                 retry.setVisibility(View.GONE);
@@ -217,6 +220,7 @@ public final class MainActivity extends Activity {
                     view.setVisibility(View.VISIBLE);
                     CookieManager.getInstance().flush();
                     if (LAB_ORIGIN.equals(origin)) connectExports(view);
+                    else if (PRODUCTION_ORIGIN.equals(origin)) observeWorkspace(view);
                     if (pendingRoute != null) { openRoute(pendingRoute); pendingRoute = null; }
                 });
             }
@@ -295,8 +299,65 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().flush();
     }
 
+    private void protectScreen() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (screenshotPort != null) {
+            screenshotPort.close();
+            screenshotPort = null;
+        }
+    }
+
+    // Sign-in and the workspace share a URL. Observe layout only, never input values.
+    private void observeWorkspace(WebView view) {
+        protectScreen();
+        WebMessagePort[] ports = view.createWebMessageChannel();
+        screenshotPort = ports[0];
+        screenshotPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort port, WebMessage message) {
+                if (port != screenshotPort || view != web || !PRODUCTION_ORIGIN.equals(origin)
+                        || !trustedPage(Uri.parse(view.getUrl()))) return;
+                if ("workspace".equals(message.getData()) && signInWindow == null) {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                } else {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                }
+            }
+        });
+        view.evaluateJavascript("""
+            (() => {
+                function attach(event) {
+                    if (event.data !== 'athena-screen-v1' || !event.ports[0]) return;
+                    window.removeEventListener('message', attach);
+                    const port = event.ports[0];
+                    let previous;
+                    function update() {
+                        const allowed = !!document.querySelector('#root .app-shell')
+                            && !document.querySelector('input[type=password], input[autocomplete=current-password], input[autocomplete=new-password]');
+                        if (allowed === previous) return;
+                        previous = allowed;
+                        port.postMessage(allowed ? 'workspace' : 'protected');
+                    }
+                    const observer = new MutationObserver(update);
+                    observer.observe(document.body, {childList:true, subtree:true,
+                        attributeFilter:['class', 'type', 'autocomplete']});
+                    window.addEventListener('pagehide', () => observer.disconnect(), {once:true});
+                    update();
+                }
+                window.addEventListener('message', attach);
+            })()
+            """, ignored -> {
+            if (web == view && screenshotPort == ports[0]) {
+                view.postWebMessage(new WebMessage("athena-screen-v1", new WebMessagePort[]{ports[1]}),
+                        Uri.parse(PRODUCTION_ORIGIN));
+            } else {
+                ports[1].close();
+            }
+        });
+    }
+
     private void connectExports(WebView view) {
         WebMessagePort[] ports = view.createWebMessageChannel();
+        protectScreen();
         closeExportPort();
         exportPort = ports[0];
         exportPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -361,6 +422,7 @@ public final class MainActivity extends Activity {
                 .setMessage("Sign out in Athena first to revoke the server session. Disconnect clears this app’s local session.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Disconnect", (d, w) -> {
                     closeSignInWindow();
+                    protectScreen();
                     closeExportPort();
                     web.stopLoading();
                     ((android.view.ViewGroup) web.getParent()).removeView(web);
@@ -385,6 +447,7 @@ public final class MainActivity extends Activity {
             if ("true".equals(handled) || web == null) return;
             if (web.canGoBack()) web.goBack();
             else if (LAB_ORIGIN.equals(origin)) {
+                protectScreen();
                 closeExportPort();
                 ((android.view.ViewGroup) web.getParent()).removeView(web);
                 web.destroy();
@@ -411,6 +474,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closeSignInWindow();
+        protectScreen();
         closeExportPort();
         if (web != null) web.destroy();
         if (fileResult != null) fileResult.onReceiveValue(null);

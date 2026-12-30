@@ -19,7 +19,7 @@ mkdir -p "$scratch/classes" "$scratch/dex" "$(dirname -- "$out")"
 sed 's/<manifest /<manifest package="app.athena.lab" /' "$source/AndroidManifest.xml" > "$scratch/AndroidManifest.xml"
 "$tools/aapt2" link -I "$platform" --manifest "$scratch/AndroidManifest.xml" \
   --rename-manifest-package app.athena.lab --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 4 --version-name 0.3.1 --debug-mode \
+  --version-code 5 --version-name 0.3.2 --debug-mode \
   -o "$scratch/base.apk" "$scratch/resources.zip"
 javac --release 17 -classpath "$platform" -d "$scratch/classes" \
   "$source/java/app/athena/lab/MainActivity.java"
